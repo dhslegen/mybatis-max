@@ -37,7 +37,7 @@ public class QuerySettings {
     private boolean camelToUnderscore = true;
 
     /**
-     * 禁用的策略名称集合（按策略类简单类名或 SPI 名称）。
+     * 要禁用的内置条件策略的 key()（如 like、rangeStart、notLike），见 ConditionStrategy。
      */
     private Set<String> disabledStrategies = new HashSet<>();
 

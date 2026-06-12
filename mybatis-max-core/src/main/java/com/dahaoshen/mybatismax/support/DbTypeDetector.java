@@ -1,8 +1,7 @@
 package com.dahaoshen.mybatismax.support;
 
 import com.baomidou.mybatisplus.annotation.DbType;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -18,9 +17,8 @@ import java.sql.DatabaseMetaData;
  * @author zhaowenhao
  * @since 2026-06-12
  */
+@Slf4j
 public final class DbTypeDetector {
-
-    private static final Logger log = LoggerFactory.getLogger(DbTypeDetector.class);
 
     public static final String MYSQL = "mysql";
     public static final String POSTGRESQL = "postgresql";

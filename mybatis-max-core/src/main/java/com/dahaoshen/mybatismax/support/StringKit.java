@@ -43,6 +43,10 @@ public final class StringKit {
 
     /**
      * 小驼峰转下划线：userName → user_name（连续大写按字母逐个处理，数字不加下划线）。
+     * <p>
+     * <b>连续大写警示</b>：连续大写字母会被逐个加下划线，例如
+     * {@code getUserURL} → {@code get_user_u_r_l}、{@code userID} → {@code user_i_d}。
+     * 这是有意行为；列名映射优先用 {@code @TableField}，自动推导仅作普通字段兜底。
      *
      * @param camel 小驼峰字符串
      * @return 下划线字符串
