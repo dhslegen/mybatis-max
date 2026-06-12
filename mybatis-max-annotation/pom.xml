@@ -10,4 +10,17 @@
     <artifactId>mybatis-max-annotation</artifactId>
     <name>mybatis-max-annotation</name>
     <description>mybatis-max 注解模块：Direction 排序方向枚举与 @Priority 排序优先级注解（零依赖）</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
 </project>
