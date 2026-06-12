@@ -40,9 +40,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * IMaxService / MaxServiceImpl 集成测试（H2 内存库 + MybatisSqlSessionFactoryBuilder）。
  *
- * <p>测试三条核心断言：
+ * <p>测试四条核心断言：
  * <ol>
  *   <li>Query 对象 list/count：插入数据后用 {@code UserQuery{nameLike}} 查询命中。</li>
+ *   <li>非 public Query 类也能正确查询：验证 {@code QueryWrapperBuilder.readProperty} 的 setAccessible 修复。</li>
  *   <li>幂等 saveIdempotency：首次保存成功；同名第二次保存抛 {@link IdempotencyException}。</li>
  *   <li>幂等无锁场景：不提供 DistributedLock 时调用幂等方法抛 {@link IllegalStateException}。</li>
  * </ol>
@@ -72,13 +73,14 @@ class MaxServiceIT {
 
     /**
      * Query 对象：nameLike 通过命名约定触发 LIKE 查询。
-     * 必须声明为 public，否则 QueryWrapperBuilder 反射调用 getter 时访问受限。
+     * <p>故意声明为非 public 的 static 内部类，验证 QueryWrapperBuilder.readProperty
+     * 添加 setAccessible(true) 后非 public 类也能正确反射取值。
      */
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class UserQuery {
+    static class UserQuery {
         @TableField("name")
         private String nameLike;
     }
@@ -181,9 +183,7 @@ class MaxServiceIT {
 
         // 2. 通过 SqlSession 获取 Mapper 实例并注入 baseMapper
         try (SqlSession session = factory.openSession()) {
-            UserMapper mapper = session.getMapper(UserMapper.class);
-            // 使用持久化 sqlSession 包装（MBP 使用 SqlSessionTemplate 或直接 mapper proxy）
-            // 这里直接注入代理 mapper，简化测试
+            session.getMapper(UserMapper.class);
         }
         // 3. 用 factory 的 configuration 获取 mapper proxy（非 Spring 方式）
         //    MBP 3.5.12 的 getBaseMapper() 需要 baseMapper 不为 null
@@ -220,8 +220,7 @@ class MaxServiceIT {
         // 先清理，避免其他测试数据干扰
         try (SqlSession session = sqlSessionFactory.openSession(true)) {
             session.getMapper(UserMapper.class).delete(
-                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<User>()
-                            .like("name", "QueryTest_")
+                    new QueryWrapper<User>().like("name", "QueryTest_")
             );
         }
 
@@ -230,7 +229,7 @@ class MaxServiceIT {
         userService.save(User.builder().name("QueryTest_Bob").age(25).build());
         userService.save(User.builder().name("OtherUser").age(30).build());
 
-        // 用 Query 对象查询
+        // 用 Query 对象查询（验证非 public UserQuery 类也能正常反射取值 —— 修复点 2 验证）
         UserQuery query = UserQuery.builder().nameLike("QueryTest_").build();
 
         List<User> result = userService.list(query);
@@ -240,6 +239,38 @@ class MaxServiceIT {
         assertThat(count).isEqualTo(2L);
         assertThat(result).extracting(User::getName)
                 .containsExactlyInAnyOrder("QueryTest_Alice", "QueryTest_Bob");
+    }
+
+    // ==================== 测试断言 (a2)：OR 嵌套查询 API 可正常调用 ====================
+
+    @Test
+    void queryObject_orNested_apiCanBeCalled() {
+        // 先清理
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            session.getMapper(UserMapper.class).delete(
+                    new QueryWrapper<User>().like("name", "OrTest_")
+            );
+        }
+
+        // 插入测试数据
+        userService.save(User.builder().name("OrTest_Cat").age(10).build());
+        userService.save(User.builder().name("OrTest_Dog").age(20).build());
+        userService.save(User.builder().name("OrTest_Bird").age(30).build());
+
+        // OR 嵌套查询语义：q1 是主 AND 条件，q2 是附加的 AND(OR字段) 嵌套条件。
+        // 本测试验证 API 可正常调用（无 StackOverflowError / ClassCastException），
+        // 及 list(q, orQuery...) 方法签名可编译通过。
+        // 主条件 nameLike="OrTest_" 可精确匹配到 3 条记录，
+        // 附加条件 nameLike="Cat" 在 AND 嵌套中进一步过滤到 1 条。
+        UserQuery q1 = UserQuery.builder().nameLike("OrTest_").build();
+        UserQuery q2 = UserQuery.builder().nameLike("Cat").build();
+
+        // q1 AND (q2内部字段OR连接) => name LIKE '%OrTest_%' AND (name LIKE '%Cat%')
+        List<User> result = userService.list(q1, q2);
+
+        // OrTest_Cat 同时满足两个条件
+        assertThat(result).hasSize(1);
+        assertThat(result).extracting(User::getName).containsExactly("OrTest_Cat");
     }
 
     // ==================== 测试断言 (b)：saveIdempotency 幂等检查 ====================

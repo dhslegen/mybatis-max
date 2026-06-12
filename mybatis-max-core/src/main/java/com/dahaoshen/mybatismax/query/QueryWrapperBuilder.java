@@ -379,6 +379,8 @@ public final class QueryWrapperBuilder {
 
     /**
      * 通过 getter 方法读取属性值，读取失败返回 null。
+     * <p>调用前执行 {@link Method#setAccessible(boolean) setAccessible(true)}，
+     * 确保非 public 声明的 Query 类（包括测试内部类、包级类）也能正确反射取值。
      */
     private static <Q> Object readProperty(Q obj, PropertyDescriptor pd) {
         Method getter = pd.getReadMethod();
@@ -386,6 +388,7 @@ public final class QueryWrapperBuilder {
             return null;
         }
         try {
+            getter.setAccessible(true);
             return getter.invoke(obj);
         } catch (IllegalAccessException | InvocationTargetException e) {
             log.warn("读取属性 {} 失败: {}", pd.getName(), e.getMessage());
