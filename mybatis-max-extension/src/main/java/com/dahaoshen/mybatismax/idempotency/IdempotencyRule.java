@@ -39,8 +39,15 @@ public final class IdempotencyRule<T> {
 
     /**
      * 类型安全：lambda getter 反解列名，等值匹配。
-     * <p>反解链路：{@code getter 方法名 → PropertyNamer.methodToProperty → StringKit.camelToUnderscore}
-     * 例：{@code User::getUsername} → "getUsername" → "username" → "user_name"
+     * <p>反解链路：
+     * <ol>
+     *   <li>getter 方法名（如 "getUsername"）</li>
+     *   <li>{@link PropertyNamer#methodToProperty} 取属性名（如 "username"）</li>
+     *   <li>优先读字段 {@link TableField#value()}（如 {@code @TableField("user_name")} → "user_name"）</li>
+     *   <li>兜底 {@link StringKit#camelToUnderscore} 驼峰转下划线（如 "nickName" → "nick_name"）</li>
+     * </ol>
+     * 例：{@code User::getUsername}，若 username 字段有 {@code @TableField("user_name")} → 列名 "user_name"；
+     * 若无注解则 "username" → "username"（单词无大写故不转换）。
      *
      * @param column lambda getter 引用
      * @param value  等值匹配的值
@@ -66,6 +73,9 @@ public final class IdempotencyRule<T> {
 
     /**
      * 自定义复杂条件。
+     * <p><b>Important：</b>同一实体若存在多条 Consumer 规则，所有规则的 lockKey 均为
+     * {@code IDEMPOTENCY:{entity}:custom:null}，并发时会争抢同一把锁，导致无关业务互相阻塞。
+     * 建议改用 {@link #of(Consumer, String)} 传入唯一 lockDesc 以区分锁粒度。
      *
      * @param condition 自定义查询条件消费者
      * @param <T>       实体类型
@@ -73,6 +83,21 @@ public final class IdempotencyRule<T> {
      */
     public static <T> IdempotencyRule<T> of(Consumer<QueryWrapper<T>> condition) {
         return new IdempotencyRule<>(condition, "custom", null);
+    }
+
+    /**
+     * 自定义复杂条件，并指定 lockDesc 以唯一化 lockKey，避免多条 Consumer 规则争抢同一把锁。
+     * <p>lockKey 格式：{@code IDEMPOTENCY:{entityName}:{lockDesc}:null}
+     * <p><b>推荐用法：</b>同一实体有多条自定义幂等规则时，为每条规则传入唯一 lockDesc（如字段组合描述），
+     * 使锁粒度精确到业务语义，避免无关规则互相阻塞。
+     *
+     * @param condition 自定义查询条件消费者
+     * @param lockDesc  锁描述符，作为 lockKey 的列名部分，需在同一实体的所有 Consumer 规则中唯一
+     * @param <T>       实体类型
+     * @return IdempotencyRule 实例
+     */
+    public static <T> IdempotencyRule<T> of(Consumer<QueryWrapper<T>> condition, String lockDesc) {
+        return new IdempotencyRule<>(condition, lockDesc, null);
     }
 
     /**
