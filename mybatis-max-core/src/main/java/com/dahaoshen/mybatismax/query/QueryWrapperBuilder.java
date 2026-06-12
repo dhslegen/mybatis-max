@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * MyBatis-Plus QueryWrapper 条件构造器（实例版）。
@@ -68,12 +69,24 @@ public final class QueryWrapperBuilder {
     private final StrategyRegistry registry;
     private final Map<DbType, DatabaseDialect> dialects;
 
-    /** 列名缓存：类 → (PropertyDescriptor → 列名)，静态共享（映射关系不可变） */
-    private static final ConcurrentHashMap<Class<?>, CachedColumnResults> CLASS_COLUMN_CACHE =
+    /**
+     * 列名缓存：(类, camelToUnderscore) → CachedColumnResults，静态共享（映射关系不可变）。
+     * 用两个 Map 分别缓存 camelToUnderscore=true/false 的结果，避免同 JVM 中不同配置互相污染。
+     */
+    private static final ConcurrentHashMap<Class<?>, CachedColumnResults> CLASS_COLUMN_CACHE_CAMEL =
+            new ConcurrentHashMap<>(128);
+    private static final ConcurrentHashMap<Class<?>, CachedColumnResults> CLASS_COLUMN_CACHE_NO_CAMEL =
             new ConcurrentHashMap<>(128);
 
     /** 空数组常量 */
     private static final PropertyDescriptor[] EMPTY_PD_ARRAY = {};
+
+    /**
+     * 集合字段 NOT IN 判断正则：属性名以 "not" 开头或结尾（CASE_INSENSITIVE）时触发 NOT IN。
+     * 仅首尾匹配，避免 annotationIds、promotionCodes 等含 "not" 子串的合法字段误判。
+     */
+    private static final Pattern NOT_COLLECTION_PATTERN =
+            Pattern.compile("(.+(not))|((not).+)", Pattern.CASE_INSENSITIVE);
 
     // -------------------------------------------------------------------------
     // 私有构造（只允许通过 Builder 创建）
@@ -239,7 +252,7 @@ public final class QueryWrapperBuilder {
 
     private <Q, T> void applyQuery(QueryWrapper<T> queryWrapper, Q query, boolean isOr, DbType dbType) {
         Class<?> clazz = query.getClass();
-        CachedColumnResults cached = getOrCreateCache(clazz);
+        CachedColumnResults cached = getOrCreateCache(clazz, settings.isCamelToUnderscore());
         PropertyDescriptor[] pds = cached.getPropertyDescriptors();
 
         // 收集排序字段，稍后统一应用（优先级排序）
@@ -249,8 +262,9 @@ public final class QueryWrapperBuilder {
             String column = cached.getColumn(pd);
             String propertyName = pd.getName();
             Object propertyValue = readProperty(query, pd);
+            boolean isDerived = cached.isDerived(pd);
 
-            // Direction 类型 → 排序，延迟处理
+            // Direction 类型 → 排序，延迟处理（推导列不含 Direction，此处为有 @TableField 字段）
             if (propertyValue instanceof Direction) {
                 Direction direction = (Direction) propertyValue;
                 int priority = getPriority(clazz, pd);
@@ -261,11 +275,16 @@ public final class QueryWrapperBuilder {
                     queryWrapper.or();
                 }
                 if (propertyValue instanceof Collection) {
-                    // Collection → IN / NOT IN
+                    // Collection → IN / NOT IN（仅有 @TableField 的集合字段进入此分支，推导列中集合已被跳过）
                     applyCollection(queryWrapper, column, propertyName, (Collection<?>) propertyValue);
                 } else if (propertyValue != null && StringKit.isNotBlank(propertyValue.toString())) {
-                    // 其他非空值 → 策略匹配
-                    applyStrategy(queryWrapper, column, propertyName, propertyValue, dbType);
+                    if (isDerived) {
+                        // 推导列：一律走 eq，不触发命名约定策略
+                        queryWrapper.eq(column, propertyValue);
+                    } else {
+                        // 有 @TableField 的普通标量 → 策略匹配
+                        applyStrategy(queryWrapper, column, propertyName, propertyValue, dbType);
+                    }
                 }
             }
         }
@@ -287,8 +306,9 @@ public final class QueryWrapperBuilder {
 
     private <T> void applyCollection(QueryWrapper<T> queryWrapper, String column,
                                      String propertyName, Collection<?> values) {
-        // 属性名含 not → NOT IN，否则 IN
-        if (propertyName.toLowerCase().contains("not")) {
+        // 属性名首尾匹配 "not"（CASE_INSENSITIVE）→ NOT IN，否则 IN
+        // 使用正则而非 contains，防止 annotationIds、promotionCodes 等含 "not" 子串的合法字段误判
+        if (NOT_COLLECTION_PATTERN.matcher(propertyName).matches()) {
             queryWrapper.notIn(column, values);
         } else {
             queryWrapper.in(column, values);
@@ -379,30 +399,58 @@ public final class QueryWrapperBuilder {
 
     /**
      * 获取或创建类的列名缓存结果。
+     * camelToUnderscore=true 和 false 分别使用独立缓存，互不污染。
+     *
+     * @param clazz             查询对象类型
+     * @param camelToUnderscore 是否将无注解字段的驼峰名推导为下划线列名
+     * @return 列名缓存结果
      */
-    private static CachedColumnResults getOrCreateCache(Class<?> clazz) {
-        CachedColumnResults result = CLASS_COLUMN_CACHE.get(clazz);
+    private static CachedColumnResults getOrCreateCache(Class<?> clazz, boolean camelToUnderscore) {
+        ConcurrentHashMap<Class<?>, CachedColumnResults> cache =
+                camelToUnderscore ? CLASS_COLUMN_CACHE_CAMEL : CLASS_COLUMN_CACHE_NO_CAMEL;
+        CachedColumnResults result = cache.get(clazz);
         if (result != null) {
             return result;
         }
-        CachedColumnResults created = new CachedColumnResults(clazz);
-        CachedColumnResults existing = CLASS_COLUMN_CACHE.putIfAbsent(clazz, created);
+        CachedColumnResults created = new CachedColumnResults(clazz, camelToUnderscore);
+        CachedColumnResults existing = cache.putIfAbsent(clazz, created);
         return (existing != null) ? existing : created;
     }
 
     /**
-     * 列名缓存：只缓存标注了 {@link TableField} 的字段（PD → 列名 映射）。
-     * 静态不可变缓存，线程安全。
+     * 列名缓存：缓存带 {@link TableField} 注解的字段（精确列名），
+     * 以及当 {@code camelToUnderscore=true} 时无 {@link TableField} 注解的普通标量字段（推导列名）。
+     *
+     * <p>推导列约定：
+     * <ul>
+     *   <li>仅当字段<b>无</b> {@link TableField} 且 {@code camelToUnderscore=true} 时生效</li>
+     *   <li>列名 = {@link StringKit#camelToUnderscore(String)} 转换属性名</li>
+     *   <li>推导列一律按普通相等（eq）处理，<b>不触发命名约定策略</b></li>
+     *   <li>Direction 与 Collection 类型无 @TableField 时跳过（输出 debug 日志）</li>
+     * </ul>
+     *
+     * <p>注意：带命名约定后缀（nameLike / ageStart 等）的字段若想触发策略，仍须显式标注 @TableField。
+     *
+     * @see StringKit#camelToUnderscore(String)
      */
     public static final class CachedColumnResults {
 
-        /** PD → column 映射；PD 用 name 标识 */
+        /** PD → column 映射；PD 用 name 标识（含 @TableField 字段 + 推导列字段） */
         private final Map<String, String> nameToColumnMap;
-        /** PD 数组（仅含有 @TableField 的字段） */
+        /** 推导列字段名集合（无 @TableField、由驼峰推导列名的普通字段） */
+        private final java.util.Set<String> derivedColumnNames;
+        /** PD 数组（含 @TableField 字段 + 推导列字段） */
         private final PropertyDescriptor[] descriptors;
 
-        private CachedColumnResults(Class<?> clazz) {
+        /**
+         * 构造缓存结果。
+         *
+         * @param clazz            查询对象类型
+         * @param camelToUnderscore 是否将无注解字段的驼峰名推导为下划线列名
+         */
+        private CachedColumnResults(Class<?> clazz, boolean camelToUnderscore) {
             Map<String, String> map = new HashMap<>();
+            java.util.Set<String> derived = new java.util.HashSet<>();
 
             // 通过 java.beans 获取所有 PropertyDescriptor
             PropertyDescriptor[] allPds;
@@ -414,24 +462,46 @@ public final class QueryWrapperBuilder {
                 allPds = EMPTY_PD_ARRAY;
             }
 
-            // 只处理有 @TableField 注解的字段
             List<PropertyDescriptor> pdList = new ArrayList<>();
             for (PropertyDescriptor pd : allPds) {
                 String fieldName = pd.getName();
                 Field field = findField(clazz, fieldName);
-                if (field != null && field.isAnnotationPresent(TableField.class)) {
+                if (field == null) {
+                    continue;
+                }
+                if (field.isAnnotationPresent(TableField.class)) {
+                    // 有 @TableField → 使用注解指定的列名，走完整策略逻辑
                     String column = field.getAnnotation(TableField.class).value();
                     map.put(fieldName, column);
+                    pdList.add(pd);
+                } else if (camelToUnderscore) {
+                    // 无 @TableField + camelToUnderscore=true → 推导列名
+                    Class<?> fieldType = field.getType();
+                    if (Direction.class.isAssignableFrom(fieldType)) {
+                        log.debug("字段 {}.{} 为 Direction 类型且无 @TableField，跳过（推导列不支持排序）",
+                                clazz.getSimpleName(), fieldName);
+                        continue;
+                    }
+                    if (Collection.class.isAssignableFrom(fieldType)) {
+                        log.debug("字段 {}.{} 为 Collection 类型且无 @TableField，跳过（推导列不支持集合）",
+                                clazz.getSimpleName(), fieldName);
+                        continue;
+                    }
+                    String derivedColumn = StringKit.camelToUnderscore(fieldName);
+                    map.put(fieldName, derivedColumn);
+                    derived.add(fieldName);
                     pdList.add(pd);
                 }
             }
 
             this.nameToColumnMap = map;
+            this.derivedColumnNames = derived;
             this.descriptors = pdList.toArray(EMPTY_PD_ARRAY);
         }
 
         /**
-         * 获取 PropertyDescriptor 对应的列名，无 @TableField 时返回 null。
+         * 获取 PropertyDescriptor 对应的列名。
+         * 有 @TableField 时返回注解列名，推导列时返回驼峰转下划线结果，其他情况返回 null。
          *
          * @param pd PropertyDescriptor
          * @return 列名或 null
@@ -441,7 +511,18 @@ public final class QueryWrapperBuilder {
         }
 
         /**
-         * 获取所有带 @TableField 注解的 PropertyDescriptor 数组。
+         * 判断字段是否为推导列（无 @TableField，列名由驼峰自动推导）。
+         * 推导列只走 eq 条件，不触发命名约定策略。
+         *
+         * @param pd PropertyDescriptor
+         * @return 是否为推导列
+         */
+        public boolean isDerived(PropertyDescriptor pd) {
+            return derivedColumnNames.contains(pd.getName());
+        }
+
+        /**
+         * 获取所有参与查询的 PropertyDescriptor 数组（含 @TableField 字段与推导列字段）。
          *
          * @return PropertyDescriptor 数组
          */
