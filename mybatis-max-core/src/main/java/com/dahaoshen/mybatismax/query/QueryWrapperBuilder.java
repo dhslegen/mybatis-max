@@ -196,6 +196,16 @@ public final class QueryWrapperBuilder {
         }
     }
 
+    /**
+     * 返回实例持有的配置（含已 resolve 的 DbType、pgcrypto/AES 等开关）。
+     * <p>主要供 starter 装配测试断言透传是否正确（如 {@link QuerySettings#isPgcryptoAvailable()}）。
+     *
+     * @return QuerySettings 配置实例
+     */
+    public QuerySettings getSettings() {
+        return settings;
+    }
+
     // -------------------------------------------------------------------------
     // 公开 build 方法
     // -------------------------------------------------------------------------

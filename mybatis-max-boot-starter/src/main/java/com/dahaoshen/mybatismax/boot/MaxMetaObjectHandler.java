@@ -191,6 +191,8 @@ public class MaxMetaObjectHandler implements MetaObjectHandler {
     private Object handleLocalDateTimeType(Class<?> fieldType, LocalDateTime localDateTimeValue) {
         if (fieldType.equals(Date.class)) {
             return Date.from(localDateTimeValue.atZone(ZoneId.systemDefault()).toInstant());
+        } else if (fieldType.equals(LocalDate.class)) {
+            return localDateTimeValue.toLocalDate();
         }
         return localDateTimeValue;
     }

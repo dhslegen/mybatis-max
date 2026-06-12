@@ -33,6 +33,11 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -295,6 +300,75 @@ class MaxServiceIT {
         assertThatThrownBy(() -> userService.saveIdempotency(duplicate, duplicateRule))
                 .isInstanceOf(IdempotencyException.class)
                 .hasMessageContaining("用户名已存在: " + uniqueName);
+    }
+
+    // ==================== 测试断言 (b2)：并发幂等回归（TOCTOU）====================
+
+    /**
+     * 并发回归：N 个线程同时 saveIdempotency 同一 username，
+     * 验证锁覆盖"count 检查 → 业务写入"全过程后，最终只有 1 条成功、其余抛 {@link IdempotencyException}，
+     * 且数据库中该 name 仅存在 1 条记录。
+     * <p>使用单 JVM 互斥的 {@link LocalJvmDistributedLock} 即可验证锁是否真正覆盖写入：
+     * 若锁仅覆盖检查（TOCTOU 缺陷），多个线程会先后通过检查后都写入，断言将失败。
+     */
+    @Test
+    void saveIdempotency_并发同名只成功一条() throws Exception {
+        final String uniqueName = "ConcurrentUser_" + System.nanoTime();
+        final int threadCount = 16;
+
+        // 先清理可能的残留
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            session.getMapper(UserMapper.class).delete(
+                    new QueryWrapper<User>().eq("name", uniqueName)
+            );
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch startGate = new CountDownLatch(1);
+        CountDownLatch doneGate = new CountDownLatch(threadCount);
+        AtomicInteger successCount = new AtomicInteger(0);
+        AtomicInteger idempotencyRejectCount = new AtomicInteger(0);
+        AtomicInteger otherErrorCount = new AtomicInteger(0);
+
+        for (int i = 0; i < threadCount; i++) {
+            pool.submit(() -> {
+                try {
+                    startGate.await(); // 所有线程同时起跑，最大化竞态
+                    User user = User.builder().name(uniqueName).age(28).build();
+                    IdempotencyRule<User> rule = IdempotencyRule.of(User::getName, uniqueName)
+                            .message("用户名已存在: " + uniqueName);
+                    boolean saved = userService.saveIdempotency(user, rule);
+                    if (saved) {
+                        successCount.incrementAndGet();
+                    }
+                } catch (IdempotencyException e) {
+                    idempotencyRejectCount.incrementAndGet();
+                } catch (Exception e) {
+                    otherErrorCount.incrementAndGet();
+                } finally {
+                    doneGate.countDown();
+                }
+            });
+        }
+
+        startGate.countDown();
+        boolean finished = doneGate.await(30, TimeUnit.SECONDS);
+        pool.shutdownNow();
+
+        assertThat(finished).as("所有线程应在超时内完成").isTrue();
+        assertThat(otherErrorCount.get()).as("不应有非幂等异常").isZero();
+        // 关键断言：仅 1 条成功，其余被幂等拒绝
+        assertThat(successCount.get()).as("仅 1 个线程应保存成功").isEqualTo(1);
+        assertThat(idempotencyRejectCount.get()).as("其余线程应被幂等拒绝")
+                .isEqualTo(threadCount - 1);
+
+        // 终态断言：数据库中该 name 仅 1 条记录（即便锁逻辑有漏洞，DB 终态也能兜底验证）
+        long dbCount;
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            dbCount = session.getMapper(UserMapper.class).selectCount(
+                    new QueryWrapper<User>().eq("name", uniqueName));
+        }
+        assertThat(dbCount).as("数据库中同名记录应仅 1 条").isEqualTo(1L);
     }
 
     // ==================== 测试断言 (c)：无锁时抛配置异常 ====================

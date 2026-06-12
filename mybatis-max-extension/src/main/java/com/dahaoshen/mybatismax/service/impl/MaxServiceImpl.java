@@ -12,7 +12,9 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.Callable;
 
 /**
@@ -131,17 +133,18 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
     // ==================== 幂等执行核心逻辑 ====================
 
     /**
-     * 幂等执行核心：遍历 enabled 规则，各自在独立分布式锁内检查唯一性，全部通过后执行业务操作。
+     * 幂等执行核心：<b>持有全部启用规则的分布式锁，直到 count 检查与业务写入全部完成</b>，
+     * 从根本上消除 TOCTOU（检查后释放锁、写入前无锁保护）导致的并发幂等失效。
      *
      * <p>执行流程：
      * <ol>
      *   <li>检查 distributedLock 不为 null（否则抛 {@link IllegalStateException}）</li>
-     *   <li>遍历所有 {@link IdempotencyRule#isEnabled()} 为 true 的规则</li>
-     *   <li>每条规则使用 {@link LockSpec} 获取分布式锁，锁 key 格式：
+     *   <li>过滤出所有 {@link IdempotencyRule#isEnabled()} 为 true 的规则；无启用规则时直接执行业务操作</li>
+     *   <li>通过 {@link #acquireAndRun} 嵌套递归逐条获取分布式锁，锁 key 格式：
      *       {@code MYBATIS_MAX:IDEMPOTENCY:{entityName}:{column}:{value}}</li>
-     *   <li>锁内 count 命中 → 抛 {@link IdempotencyException}；未命中 → 继续</li>
-     *   <li>获取锁超时 → 抛 {@link IdempotencyException}("获取锁超时，请稍后重试")</li>
-     *   <li>全部规则通过后执行 op 业务操作</li>
+     *   <li>最内层（所有锁均已持有）逐条 count 检查：命中 → 抛 {@link IdempotencyException}；
+     *       全部未命中 → 在仍持有全部锁的状态下执行业务写入</li>
+     *   <li>任一锁获取超时 → 抛 {@link IdempotencyException}("获取锁超时，请稍后重试")</li>
      * </ol>
      *
      * @param opName 操作名称（日志用）
@@ -151,7 +154,7 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
      */
     private boolean executeIdempotency(String opName, IdempotencyRule<T>[] rules,
                                        Callable<Boolean> op) {
-        // 1. 检查锁已注入
+        // 1. 检查锁已注入（即使无启用规则也先校验配置，行为与原实现一致）
         if (distributedLock == null) {
             throw new IllegalStateException(
                     "DistributedLock 未注入，无法执行幂等操作。" +
@@ -161,44 +164,92 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
 
         String entityName = currentEntityName();
 
-        // 2. 遍历所有 enabled 规则，逐一加锁检查
+        // 2. 过滤出启用的规则
+        List<IdempotencyRule<T>> enabledRules = new ArrayList<>(rules.length);
         for (IdempotencyRule<T> rule : rules) {
-            if (!rule.isEnabled()) {
+            if (rule.isEnabled()) {
+                enabledRules.add(rule);
+            } else {
                 log.debug("[{}] 跳过禁用的幂等规则: lockKey={}", opName, rule.lockKey(entityName));
-                continue;
             }
-
-            String lockKey = rule.lockKey(entityName);
-            LockSpec lockSpec = LockSpec.of(lockKey)
-                    .prefix("MYBATIS_MAX")
-                    .waitTime(LOCK_WAIT_TIME);
-
-            log.debug("[{}] 尝试获取幂等锁: fullKey={}", opName, lockSpec.fullKey());
-
-            // 3. tryExecute：获取锁失败时 fallback 抛锁超时异常
-            distributedLock.tryExecute(lockSpec,
-                    () -> {
-                        long count = super.count(rule.toQueryWrapper());
-                        if (count > 0) {
-                            log.warn("[{}] 幂等性检查失败，数据已存在: lockKey={}, count={}, message={}",
-                                    opName, lockKey, count, rule.getMessage());
-                            throw new IdempotencyException(rule.getMessage());
-                        }
-                        log.debug("[{}] 幂等性检查通过: lockKey={}", opName, lockKey);
-                        return null;
-                    },
-                    () -> {
-                        throw new IdempotencyException("获取锁超时，请稍后重试");
-                    }
-            );
         }
 
-        // 4. 所有规则通过，执行业务操作
+        // 3. 无启用规则时无需加锁，直接执行业务操作
+        if (enabledRules.isEmpty()) {
+            return runBusiness(opName, op);
+        }
+
+        // 4. 嵌套获取全部锁 → 最内层 count 检查 + 业务写入（锁覆盖检查到写入全过程）
+        return acquireAndRun(opName, entityName, enabledRules, 0, op);
+    }
+
+    /**
+     * 嵌套递归获取分布式锁：第 index 条规则的锁获取成功后，在锁内递归获取下一条规则的锁；
+     * 当 index 到达规则末尾时，<b>所有锁均已持有</b>，此时逐条 count 检查并执行业务写入。
+     *
+     * <p>这样最内层持有全部锁时才进行检查与写入，确保锁覆盖"检查 → 写入"全过程，
+     * 并发下两线程无法先后通过检查再都写入。
+     *
+     * @param opName     操作名称（日志用）
+     * @param entityName 实体名（派生 lockKey 用）
+     * @param rules      已过滤的启用规则列表
+     * @param index      当前处理的规则下标
+     * @param op         实际业务操作
+     * @return 业务操作结果
+     */
+    private boolean acquireAndRun(String opName, String entityName,
+                                  List<IdempotencyRule<T>> rules, int index, Callable<Boolean> op) {
+        // 递归出口：全部锁已持有，逐条 count 检查后执行业务写入
+        if (index == rules.size()) {
+            for (IdempotencyRule<T> rule : rules) {
+                String lockKey = rule.lockKey(entityName);
+                long count = super.count(rule.toQueryWrapper());
+                if (count > 0) {
+                    log.warn("[{}] 幂等性检查失败，数据已存在: lockKey={}, count={}, message={}",
+                            opName, lockKey, count, rule.getMessage());
+                    throw new IdempotencyException(rule.getMessage());
+                }
+                log.debug("[{}] 幂等性检查通过: lockKey={}", opName, lockKey);
+            }
+            return runBusiness(opName, op);
+        }
+
+        // 获取第 index 条规则的锁，成功后在锁内递归获取下一条
+        IdempotencyRule<T> rule = rules.get(index);
+        LockSpec lockSpec = LockSpec.of(rule.lockKey(entityName))
+                .prefix("MYBATIS_MAX")
+                .waitTime(LOCK_WAIT_TIME);
+
+        log.debug("[{}] 尝试获取幂等锁: fullKey={}", opName, lockSpec.fullKey());
+
+        return distributedLock.tryExecute(lockSpec,
+                () -> acquireAndRun(opName, entityName, rules, index + 1, op),
+                () -> {
+                    throw new IdempotencyException("获取锁超时，请稍后重试");
+                }
+        );
+    }
+
+    /**
+     * 执行业务操作并规范异常语义：
+     * <ul>
+     *   <li>{@link RuntimeException}（含 {@link IdempotencyException} 业务幂等冲突、
+     *       以及 DB 宕机等基础设施异常）：直接 rethrow，不包装，避免掩盖根因</li>
+     *   <li>其余受检 {@link Exception}：包装为 {@link IdempotencyException}</li>
+     * </ul>
+     *
+     * @param opName 操作名称（日志用）
+     * @param op     实际业务操作
+     * @return 业务操作结果
+     */
+    private boolean runBusiness(String opName, Callable<Boolean> op) {
         try {
             boolean result = op.call();
             log.debug("[{}] 幂等操作执行完成: result={}", opName, result);
             return result;
-        } catch (IdempotencyException e) {
+        } catch (RuntimeException e) {
+            // 运行时异常原样上抛，不掩盖根因：
+            // 既覆盖 IdempotencyException（业务幂等冲突），也覆盖 DB 宕机等基础设施 RuntimeException。
             throw e;
         } catch (Exception e) {
             log.error("[{}] 执行业务操作时发生异常", opName, e);

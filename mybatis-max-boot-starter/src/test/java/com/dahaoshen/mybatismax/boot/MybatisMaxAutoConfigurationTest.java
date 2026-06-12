@@ -1,5 +1,6 @@
 package com.dahaoshen.mybatismax.boot;
 
+import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.dahaoshen.mybatismax.query.QuerySettings;
@@ -195,6 +196,165 @@ class MybatisMaxAutoConfigurationTest {
     }
 
     // -------------------------------------------------------------------------
+    // 测试 6：dbType 透传到 QuerySettings（PostgreSQL pgcrypto 修复）
+    // -------------------------------------------------------------------------
+
+    /**
+     * db-type=postgresql + query.postgresql.pgcrypto-enabled=true 时，
+     * 装配出的 QueryWrapperBuilder 其 settings 的 isPgcryptoAvailable() 应为 true。
+     * <p>验证修复：toQuerySettings() 不携带 dbType，装配时显式 setDbType(dbType)，
+     * 否则 isPgcryptoAvailable()（POSTGRE_SQL==dbType）恒 false，PG 解密永久失效。
+     */
+    @Test
+    void postgresql配置下pgcrypto可用() {
+        contextRunner
+                .withPropertyValues(
+                        "mybatis-max.db-type=postgresql",
+                        "mybatis-max.query.postgresql.pgcrypto-enabled=true")
+                .run(context -> {
+                    QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+                    QuerySettings settings = builder.getSettings();
+                    assertThat(settings.getDbType()).isEqualTo(DbType.POSTGRE_SQL);
+                    assertThat(settings.isPgcryptoAvailable())
+                            .as("PostgreSQL + pgcrypto-enabled=true 时 pgcrypto 应可用")
+                            .isTrue();
+                });
+    }
+
+    /**
+     * db-type=mysql + pgcrypto-enabled=true 时 pgcrypto 仍不可用（非 PG 方言）。
+     */
+    @Test
+    void mysql配置下pgcrypto不可用() {
+        contextRunner
+                .withPropertyValues(
+                        "mybatis-max.db-type=mysql",
+                        "mybatis-max.query.postgresql.pgcrypto-enabled=true")
+                .run(context -> {
+                    QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+                    QuerySettings settings = builder.getSettings();
+                    assertThat(settings.getDbType()).isEqualTo(DbType.MYSQL);
+                    assertThat(settings.isPgcryptoAvailable()).isFalse();
+                });
+    }
+
+    // -------------------------------------------------------------------------
+    // 测试 7：MaxServicePostProcessor 对 AOP 代理 Service 注入有效
+    // -------------------------------------------------------------------------
+
+    /**
+     * 当 MaxServiceImpl 子类 Bean 被 CGLIB AOP 代理（如 @Transactional 增强）时，
+     * MaxServicePostProcessor 应通过 AopProxyUtils 解包 target 后注入 QueryWrapperBuilder，
+     * 使代理后的 service 调用 list(query) 不抛 IllegalStateException。
+     * <p>本测试用 {@link org.springframework.aop.framework.ProxyFactory} 在 BeanPostProcessor
+     * 之前生成 CGLIB 代理（与 @Transactional 同样的 CGLIB 代理语义），无需引入 spring-tx。
+     */
+    @Test
+    void AOP代理的Service仍被正确注入queryBuilder() {
+        contextRunner
+                .withUserConfiguration(ProxiedServiceConfiguration.class)
+                .run(context -> {
+                    assertThat(context).hasBean("proxiedUserService");
+                    Object bean = context.getBean("proxiedUserService");
+                    // Bean 应为 AOP 代理
+                    assertThat(org.springframework.aop.support.AopUtils.isAopProxy(bean)).isTrue();
+
+                    ProxiedUserService service = (ProxiedUserService) bean;
+                    // 通过代理调用 list(query)：若注入未落到 target 实例会抛 IllegalStateException
+                    service.list(new TestQuery());
+
+                    // 关键断言：注入应落到底层 target 实例本身（而非仅代理对象的字段）。
+                    // 直接对解包出的 target 调用 queryBuilder()，验证 unwrapTarget 注入命中真实实例。
+                    Object target = org.springframework.aop.framework.AopProxyUtils.getSingletonTarget(bean);
+                    assertThat(target).isInstanceOf(ProxiedUserService.class);
+                    assertThat(((ProxiedUserService) target).queryBuilder())
+                            .as("QueryWrapperBuilder 应注入到底层 target 实例")
+                            .isNotNull();
+                });
+    }
+
+    /**
+     * unwrapTarget 回退语义：非 AOP 代理对象（普通 MaxServiceImpl）直接被识别并注入，
+     * 验证解包逻辑对非代理 bean 的兼容（getSingletonTarget 仅在代理时调用）。
+     */
+    @Test
+    void 非代理Service直接注入queryBuilder() {
+        contextRunner
+                .withUserConfiguration(PlainServiceConfiguration.class)
+                .run(context -> {
+                    Object bean = context.getBean("plainUserService");
+                    assertThat(org.springframework.aop.support.AopUtils.isAopProxy(bean)).isFalse();
+                    assertThat(((ProxiedUserService) bean).queryBuilder()).isNotNull();
+                });
+    }
+
+    /**
+     * 非代理 MaxServiceImpl 子类 Bean 的配置（验证 unwrapTarget 对 bean 本身回退）。
+     */
+    @Configuration
+    static class PlainServiceConfiguration {
+
+        @Bean
+        public TestUserMapper testUserMapper() {
+            return mock(TestUserMapper.class);
+        }
+
+        @Bean
+        public ProxiedUserService plainUserService() {
+            return new ProxiedUserService();
+        }
+    }
+
+    /**
+     * 生成 CGLIB AOP 代理的 MaxServiceImpl 子类 Bean 的配置。
+     * <p>用 ProxyFactory(proxyTargetClass=true) 包装 target，模拟 @Transactional 的 CGLIB 代理，
+     * 使 BeanPostProcessor 收到的是代理对象而非 target 本身。
+     */
+    @Configuration
+    static class ProxiedServiceConfiguration {
+
+        /** 提供 mock 的 baseMapper，满足 ServiceImpl 的 @Autowired baseMapper（本测试不触达 DB）。 */
+        @Bean
+        public TestUserMapper testUserMapper() {
+            return mock(TestUserMapper.class);
+        }
+
+        @Bean
+        public Object proxiedUserService() {
+            ProxiedUserService target = new ProxiedUserService();
+            org.springframework.aop.framework.ProxyFactory factory =
+                    new org.springframework.aop.framework.ProxyFactory(target);
+            factory.setProxyTargetClass(true); // CGLIB 子类代理
+            // 加一个空 MethodInterceptor 触发真实代理（透传调用）
+            factory.addAdvice((org.aopalliance.intercept.MethodInterceptor)
+                    org.aopalliance.intercept.MethodInvocation::proceed);
+            return factory.getProxy();
+        }
+    }
+
+    /**
+     * 测试用 MaxServiceImpl 子类：list(query) 内部依赖注入的 queryWrapperBuilder。
+     * <p>覆写 list 直接走 queryBuilder().build(query) 以验证注入生效（不触达数据库）。
+     */
+    public static class ProxiedUserService
+            extends com.dahaoshen.mybatismax.service.impl.MaxServiceImpl<TestUserMapper, TestUser> {
+
+        /** 显式调用 queryBuilder().build 验证注入是否落到 target（注入丢失时抛 IllegalStateException）。 */
+        public void list(Object query) {
+            queryBuilder().build(query);
+        }
+    }
+
+    /** 测试用实体。 */
+    public static class TestUser {
+    }
+
+    /** 测试用 Mapper。 */
+    public interface TestUserMapper
+            extends com.baomidou.mybatisplus.core.mapper.BaseMapper<TestUser> {
+    }
+
+    // -------------------------------------------------------------------------
     // 内部测试用查询对象
     // -------------------------------------------------------------------------
 
@@ -202,7 +362,7 @@ class MybatisMaxAutoConfigurationTest {
      * 测试用查询对象：含 nameLike 字段用于验证策略是否生效。
      */
     @Data
-    static class TestQuery {
+    public static class TestQuery {
         @TableField("name")
         private String nameLike;
     }

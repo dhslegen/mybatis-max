@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.dahaoshen.maxlock.core.DistributedLock;
 import com.dahaoshen.mybatismax.handler.JsonbTypeHandler;
+import com.dahaoshen.mybatismax.query.QuerySettings;
 import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
 import com.dahaoshen.mybatismax.support.DbTypeDetector;
 import lombok.extern.slf4j.Slf4j;
@@ -56,9 +57,15 @@ public class MybatisMaxAutoConfiguration {
                                                    ObjectProvider<DataSource> dataSourceProvider) {
         DbType dbType = resolveDbType(properties, dataSourceProvider);
         log.info("mybatis-max: 装配 QueryWrapperBuilder，DbType={}", dbType);
+        // 显式将已 resolve 的 DbType 写回 QuerySettings：
+        // toQuerySettings() 仅映射 query.* 子配置，dbType 为 null，
+        // 否则 QuerySettings.isPgcryptoAvailable()（判断 POSTGRE_SQL==dbType）恒 false，
+        // PostgreSQL AES/pgcrypto 解密将永久失效。
+        QuerySettings settings = properties.toQuerySettings();
+        settings.setDbType(dbType);
         return QueryWrapperBuilder.builder()
                 .dbType(dbType)
-                .settings(properties.toQuerySettings())
+                .settings(settings)
                 .build();
     }
 
@@ -139,7 +146,9 @@ public class MybatisMaxAutoConfiguration {
      * @return MaxMetaObjectHandler 实例
      */
     @Bean
-    @ConditionalOnMissingBean(MaxMetaObjectHandler.class)
+    // 按 MetaObjectHandler 类型保护：用户自定义任意 MetaObjectHandler 即跳过框架的，
+    // 避免 MyBatis-Plus 注册多个 MetaObjectHandler 时的不确定行为（MBP 仅取其一）。
+    @ConditionalOnMissingBean(com.baomidou.mybatisplus.core.handlers.MetaObjectHandler.class)
     @ConditionalOnProperty(prefix = "mybatis-max.auto-fill", name = "enable", havingValue = "true", matchIfMissing = true)
     public MaxMetaObjectHandler maxMetaObjectHandler(MybatisMaxProperties properties,
                                                      ObjectProvider<MaxAuditorProvider> auditorProvider) {
@@ -163,6 +172,11 @@ public class MybatisMaxAutoConfiguration {
      * @return ConfigurationCustomizer 实例
      */
     @Bean
+    // 故意用 name 保护而非按 ConfigurationCustomizer.class 类型保护：
+    // MyBatis-Plus 通过 ObjectProvider<List<ConfigurationCustomizer>> 消费全部 customizer，
+    // 多个 customizer 可共存且各自生效。若改为按类型保护，用户为其他目的（如自定义插件）
+    // 声明任意一个 ConfigurationCustomizer，就会静默跳过本框架的 Array/Jsonb TypeHandler 注册。
+    // 因此保留按固定 bean name 幂等保护，仅防止本配置自身重复装配，不与用户 customizer 互斥。
     @ConditionalOnMissingBean(name = "mybatisMaxTypeHandlerCustomizer")
     public ConfigurationCustomizer mybatisMaxTypeHandlerCustomizer(
             MybatisMaxProperties properties,
