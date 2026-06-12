@@ -33,6 +33,27 @@
             <artifactId>lombok</artifactId>
         </dependency>
 
+        <!-- MyBatis Plus Extension（JacksonTypeHandler 所在模块），optional 避免强制引入 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-extension</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- Jackson Databind，JsonbTypeHandler 序列化/反序列化 JSON 所需，optional -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>${jackson.version}</version>
+            <optional>true</optional>
+        </dependency>
+        <!-- PostgreSQL JDBC 驱动，JsonbTypeHandler 使用 PGobject，optional（运行时由用户提供） -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>${postgresql.version}</version>
+            <optional>true</optional>
+        </dependency>
+
         <!-- 测试依赖 -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -54,6 +75,12 @@
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus</artifactId>
             <version>${mybatis-plus.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Mockito，用于 JsonbTypeHandler 单元测试 mock PreparedStatement/ResultSet -->
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- logback for test logging -->
