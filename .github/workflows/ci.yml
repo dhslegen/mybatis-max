@@ -1,0 +1,32 @@
+name: CI
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # mybatis-max 依赖 com.dahaoshen:max-lock-core（SNAPSHOT）。
+      # 在 max-lock 正式发布到 Maven Central 之前，CI 中需先将其 install 到本地仓库。
+      # 发布正式版后删除此步骤，并将 pom.xml 中 max-lock.version 改为正式版本号。
+      - name: Checkout max-lock
+        uses: actions/checkout@v4
+        with:
+          repository: dhslegen/max-lock
+          path: max-lock
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Install max-lock to local repository
+        run: mvn -B clean install -DskipTests -f max-lock/pom.xml
+
+      - name: Build and test
+        run: mvn -B clean verify

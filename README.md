@@ -1,0 +1,197 @@
+# mybatis-max
+
+MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
+
+[![CI](https://github.com/dhslegen/mybatis-max/actions/workflows/ci.yml/badge.svg)](https://github.com/dhslegen/mybatis-max/actions)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+
+## 特性
+
+- **约定优于配置的动态条件查询**：通过字段命名约定自动生成查询条件，无需手写 `LambdaQueryWrapper`
+- **自动方言感知**：自动探测数据库类型，内置 MySQL / PostgreSQL 方言扩展（全文检索、JSON、加解密等）
+- **IMaxService / MaxServiceImpl**：一站式 Service 基类，内置分页、批量、幂等等常用方法
+- **开箱即用幂等**：`IdempotencyRule` 配合 max-lock 分布式锁，一行代码实现幂等新建/更新
+
+## 命名约定速查表
+
+| 字段命名规则 | 生成条件 | 示例 |
+|---|---|---|
+| 以 `Like` 结尾 | `LIKE '%?%'` | `nameLike` → `name LIKE '%value%'` |
+| 以 `Start` 结尾 | `>= value` | `createTimeStart` → `create_time >= value` |
+| 以 `End` 结尾 | `<= value` | `createTimeEnd` → `create_time <= value` |
+| 字段类型为 `Collection<?>` | `IN (...)` | `List<Long> ids` → `id IN (...)` |
+| 字段类型为 `Direction` + 以 `Order` 结尾 | `ORDER BY ... ASC/DESC` | `nameOrder = ASC` → `ORDER BY name ASC` |
+| 以 `Prefix` 结尾 | `LIKE '?%'` | `codePrefix` → `code LIKE 'ABC%'` |
+| 以 `Suffix` 结尾 | `LIKE '%?'` | `codeSuffix` → `code LIKE '%XYZ'` |
+| 以 `Not` 开头或结尾 | `!=` 或 `NOT IN` | `statusNot` → `status != value` |
+| `@Priority` 注解 | 控制排序字段优先级 | 数字越小优先级越高 |
+
+**方言扩展（需对应数据库）：**
+
+| 字段命名规则 | 方言 | 生成条件 |
+|---|---|---|
+| 以 `Fulltext` 结尾 | MySQL | `MATCH(col) AGAINST(?)` |
+| 以 `JsonContains` 结尾 | MySQL | `JSON_CONTAINS(col, ?)` |
+| 以 `FindInSet` 结尾 | MySQL | `FIND_IN_SET(?, col)` |
+| 以 `Decrypt` 结尾 | MySQL/PostgreSQL | 解密字段查询 |
+
+## 快速开始
+
+### 1. 引入依赖
+
+```xml
+<!-- Spring Boot 3.x -->
+<dependency>
+    <groupId>com.dahaoshen</groupId>
+    <artifactId>mybatis-max-spring-boot3-starter</artifactId>
+    <version>1.0.0</version>
+</dependency>
+```
+
+Spring Boot 2.x 将 starter 换为 `mybatis-max-boot-starter`。
+
+幂等功能需额外引入 max-lock starter：
+
+```xml
+<!-- 幂等功能（Spring Boot 3.x） -->
+<dependency>
+    <groupId>com.dahaoshen</groupId>
+    <artifactId>max-lock-spring-boot3-starter</artifactId>
+    <version>1.0.0</version>
+</dependency>
+```
+
+### 2. 定义 Query 对象
+
+```java
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class UserQuery {
+
+    /** 精确匹配用户 ID 集合 → IN 查询 */
+    @TableField("id")
+    private List<Long> ids;
+
+    /** 用户名模糊查询 → LIKE '%?%' */
+    @TableField("username")
+    private String usernameLike;
+
+    /** 注册时间起始 → >= */
+    @TableField("create_time")
+    private LocalDateTime createTimeStart;
+
+    /** 注册时间截止 → <= */
+    @TableField("create_time")
+    private LocalDateTime createTimeEnd;
+
+    /** 按创建时间排序 */
+    @TableField("create_time")
+    @Priority(1)
+    private Direction createTimeOrder;
+}
+```
+
+### 3. Service 继承 MaxServiceImpl
+
+```java
+// Service 接口
+public interface UserService extends IMaxService<User> {
+    // 自定义业务方法
+}
+
+// Service 实现
+@Service
+public class UserServiceImpl extends MaxServiceImpl<UserMapper, User>
+        implements UserService {
+    // 无需重复实现通用 CRUD 方法
+}
+```
+
+### 4. 使用 Query 对象查询
+
+```java
+@Service
+@RequiredArgsConstructor
+public class UserServiceImpl extends MaxServiceImpl<UserMapper, User>
+        implements UserService {
+
+    public Page<User> pageUsers(Page<User> page, UserQuery query) {
+        // 自动根据 query 字段命名约定构建查询条件
+        return page(page, query);
+    }
+
+    public List<User> listActiveUsers(UserQuery query) {
+        return list(query);
+    }
+}
+```
+
+### 5. 幂等操作（需引入 max-lock）
+
+```java
+// 幂等新建：username 唯一，重复调用不会插入两条
+userService.saveIdempotency(user,
+    IdempotencyRule.of(User::getUsername, user.getUsername())
+                   .message("用户名已存在"));
+
+// 幂等更新：多条件联合幂等
+userService.updateByIdIdempotency(user,
+    IdempotencyRule.of(User::getEmail, user.getEmail())
+                   .message("邮箱已被占用")
+                   .when(() -> user.getEmail() != null));
+```
+
+## 配置
+
+```yaml
+mybatis-max:
+  # 是否开启自动填充（create_time / update_time / create_by / update_by）
+  fill:
+    enabled: true
+  # 数据库方言（auto 自动探测；可手动指定 mysql / postgresql）
+  dialect: auto
+  # Query 对象 null 值处理策略：ignore（默认，忽略 null）/ include
+  null-strategy: ignore
+```
+
+## 模块
+
+| 模块 | 说明 |
+|------|------|
+| mybatis-max-annotation | `Direction` 枚举 + `@Priority` 注解（零依赖） |
+| mybatis-max-core | `QueryWrapperBuilder`、方言 SPI、条件策略 SPI、`StringKit`、`JsonbTypeHandler` |
+| mybatis-max-extension | `IMaxService`、`MaxServiceImpl`、`IdempotencyRule`、自动填充 |
+| mybatis-max-boot-starter | Spring Boot 2.x 自动装配 |
+| mybatis-max-spring-boot3-starter | Spring Boot 3.x 自动装配 |
+| mybatis-max-bom | 依赖版本清单 |
+
+## 命名约定注意事项
+
+- **`not` 子串陷阱**：字段名中含 `not`（如 `annotation`、`notable`）会被识别为否定查询。若实体字段本身包含 `not` 子串，建议通过 `@TableField` 显式标注列名，或在 Query 对象中重命名该字段以规避歧义。
+- **带约定后缀的实体字段**：Query 对象中的字段与实体字段映射依赖 `@TableField(value = "column_name")` 注解。凡字段名携带命名约定后缀（如 `xxxLike`、`xxxStart`），建议始终标注 `@TableField`，避免列名推断错误。
+
+## 本地开发
+
+### 单元测试
+
+```bash
+mvn test
+```
+
+不需要 Docker，也不需要外部数据库。
+
+### 集成测试（含 H2）
+
+```bash
+mvn verify
+```
+
+`mybatis-max-extension` 和 starter 中的集成测试使用内嵌 H2 数据库，无需额外环境。
+
+> **注意**：mybatis-max 依赖 `com.dahaoshen:max-lock-core`（SNAPSHOT）。本地开发时需先在 [max-lock](https://github.com/dhslegen/max-lock) 仓库执行 `mvn install` 以将其安装到本地 Maven 仓库。
+
+## License
+
+[Apache License 2.0](LICENSE)
