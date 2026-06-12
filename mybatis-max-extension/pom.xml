@@ -22,10 +22,10 @@
             <groupId>com.dahaoshen</groupId>
             <artifactId>max-lock-core</artifactId>
         </dependency>
-        <!-- MyBatis Plus 扩展（IService/ServiceImpl 等） -->
+        <!-- MyBatis Plus Spring（IService/ServiceImpl 等，MBP 3.5.12+ 已迁入此模块） -->
         <dependency>
             <groupId>com.baomidou</groupId>
-            <artifactId>mybatis-plus-extension</artifactId>
+            <artifactId>mybatis-plus-spring</artifactId>
         </dependency>
         <!-- Lombok -->
         <dependency>
@@ -60,5 +60,41 @@
             <version>${spring-framework.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- H2 集成测试依赖：MBP 3.5.12+ SPI 需要 Spring 上下文（SpringCompatibleSet） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+            <version>${spring-framework.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+            <version>${spring-framework.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <version>1.2.13</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
+
+    <build>
+        <plugins>
+            <!-- 将 IT 后缀的集成测试纳入 surefire（单模块集成，无需独立 failsafe 阶段） -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <includes>
+                        <include>**/*Test.java</include>
+                        <include>**/*Tests.java</include>
+                        <include>**/*IT.java</include>
+                    </includes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

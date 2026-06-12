@@ -1,0 +1,280 @@
+package com.dahaoshen.mybatismax.service;
+
+import com.baomidou.mybatisplus.annotation.DbType;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.core.MybatisSqlSessionFactoryBuilder;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.config.GlobalConfig;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.dahaoshen.maxlock.local.LocalJvmDistributedLock;
+import com.dahaoshen.mybatismax.exception.IdempotencyException;
+import com.dahaoshen.mybatismax.idempotency.IdempotencyRule;
+import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.service.impl.MaxServiceImpl;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSession;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.Statement;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * IMaxService / MaxServiceImpl 集成测试（H2 内存库 + MybatisSqlSessionFactoryBuilder）。
+ *
+ * <p>测试三条核心断言：
+ * <ol>
+ *   <li>Query 对象 list/count：插入数据后用 {@code UserQuery{nameLike}} 查询命中。</li>
+ *   <li>幂等 saveIdempotency：首次保存成功；同名第二次保存抛 {@link IdempotencyException}。</li>
+ *   <li>幂等无锁场景：不提供 DistributedLock 时调用幂等方法抛 {@link IllegalStateException}。</li>
+ * </ol>
+ *
+ * @author zhaowenhao
+ * @since 2026-06-12
+ */
+class MaxServiceIT {
+
+    // ==================== 内嵌实体 / Mapper / Query / Service ====================
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @TableName("t_user")
+    public static class User {
+        @TableId(type = IdType.AUTO)
+        private Long id;
+
+        @TableField("name")
+        private String name;
+
+        @TableField("age")
+        private Integer age;
+    }
+
+    /**
+     * Query 对象：nameLike 通过命名约定触发 LIKE 查询。
+     * 必须声明为 public，否则 QueryWrapperBuilder 反射调用 getter 时访问受限。
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class UserQuery {
+        @TableField("name")
+        private String nameLike;
+    }
+
+    interface UserMapper extends BaseMapper<User> {
+    }
+
+    /**
+     * 含 DistributedLock 的 UserService 实现（幂等写入场景）。
+     */
+    static class UserService extends MaxServiceImpl<UserMapper, User> {
+    }
+
+    /**
+     * 不注入 DistributedLock 的 UserService（测试无锁场景）。
+     */
+    static class UserServiceNoLock extends MaxServiceImpl<UserMapper, User> {
+    }
+
+    // ==================== 静态字段 ====================
+
+    private static UserService userService;
+    private static UserServiceNoLock userServiceNoLock;
+    private static SqlSessionFactory sqlSessionFactory;
+
+    // ==================== 初始化 ====================
+
+    @BeforeAll
+    static void setUp() throws Exception {
+        // 1. 建立 H2 内存数据源
+        DataSource dataSource = buildDataSource();
+
+        // 2. 建表
+        try (Connection conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE IF NOT EXISTS t_user (" +
+                    "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
+                    "name VARCHAR(100), " +
+                    "age INT)");
+        }
+
+        // 3. 构建 MBP SqlSessionFactory
+        sqlSessionFactory = buildSqlSessionFactory(dataSource);
+
+        // 4. 构建 QueryWrapperBuilder
+        QueryWrapperBuilder queryWrapperBuilder = QueryWrapperBuilder.builder()
+                .dbType(DbType.H2)
+                .build();
+
+        // 5. 初始化 userService（带锁）
+        userService = new UserService();
+        userService.setQueryWrapperBuilder(queryWrapperBuilder);
+        userService.setDistributedLock(new LocalJvmDistributedLock());
+        injectDependencies(userService, sqlSessionFactory);
+
+        // 6. 初始化 userServiceNoLock（无锁）
+        userServiceNoLock = new UserServiceNoLock();
+        userServiceNoLock.setQueryWrapperBuilder(queryWrapperBuilder);
+        // 故意不注入 distributedLock
+        injectDependencies(userServiceNoLock, sqlSessionFactory);
+    }
+
+    private static DataSource buildDataSource() {
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;MODE=MySQL");
+        ds.setUser("sa");
+        ds.setPassword("");
+        return ds;
+    }
+
+    private static SqlSessionFactory buildSqlSessionFactory(DataSource dataSource) {
+        GlobalConfig globalConfig = GlobalConfigUtils.defaults();
+        GlobalConfig.DbConfig dbConfig = new GlobalConfig.DbConfig();
+        dbConfig.setIdType(IdType.AUTO);
+        globalConfig.setDbConfig(dbConfig);
+
+        com.baomidou.mybatisplus.core.MybatisConfiguration configuration =
+                new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        // MBP 3.5.12+：通过 GlobalConfigUtils 关联 GlobalConfig 与 Configuration
+        GlobalConfigUtils.setGlobalConfig(configuration, globalConfig);
+
+        Environment environment = new Environment("test", new JdbcTransactionFactory(), dataSource);
+        configuration.setEnvironment(environment);
+        configuration.addMapper(UserMapper.class);
+
+        return new MybatisSqlSessionFactoryBuilder().build(configuration);
+    }
+
+    /**
+     * 通过反射注入 SqlSessionFactory 与 baseMapper（MBP 3.5.12+ 无 Spring 时的测试初始化方式）。
+     * <p>MBP 3.5.12+ 将 sqlSessionFactory 迁移到 AbstractRepository，baseMapper 在 CrudRepository。
+     */
+    @SuppressWarnings("unchecked")
+    private static void injectDependencies(ServiceImpl<UserMapper, User> service,
+                                           SqlSessionFactory factory) throws Exception {
+        // 1. 注入 sqlSessionFactory（在父类链中查找）
+        java.lang.reflect.Field sfField = findFieldInHierarchy(service.getClass(), "sqlSessionFactory");
+        sfField.setAccessible(true);
+        sfField.set(service, factory);
+
+        // 2. 通过 SqlSession 获取 Mapper 实例并注入 baseMapper
+        try (SqlSession session = factory.openSession()) {
+            UserMapper mapper = session.getMapper(UserMapper.class);
+            // 使用持久化 sqlSession 包装（MBP 使用 SqlSessionTemplate 或直接 mapper proxy）
+            // 这里直接注入代理 mapper，简化测试
+        }
+        // 3. 用 factory 的 configuration 获取 mapper proxy（非 Spring 方式）
+        //    MBP 3.5.12 的 getBaseMapper() 需要 baseMapper 不为 null
+        //    直接通过反射注入 baseMapper（protected 字段在 CrudRepository）
+        java.lang.reflect.Field mapperField = findFieldInHierarchy(service.getClass(), "baseMapper");
+        mapperField.setAccessible(true);
+        // 用 DefaultSqlSession 获取 mapper（会被自动提交模式的 session 管理）
+        SqlSession sqlSession = factory.openSession(true);
+        UserMapper mapper = sqlSession.getMapper(UserMapper.class);
+        mapperField.set(service, mapper);
+    }
+
+    /**
+     * 在类继承链中查找指定字段。
+     */
+    private static java.lang.reflect.Field findFieldInHierarchy(Class<?> clazz, String name)
+            throws NoSuchFieldException {
+        Class<?> current = clazz;
+        while (current != null && current != Object.class) {
+            try {
+                return current.getDeclaredField(name);
+            } catch (NoSuchFieldException e) {
+                current = current.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException("Field '" + name + "' not found in class hierarchy of " +
+                clazz.getName());
+    }
+
+    // ==================== 测试断言 (a)：Query 对象 list/count 命中 ====================
+
+    @Test
+    void queryObject_listAndCount_匹配含nameLike的记录() {
+        // 先清理，避免其他测试数据干扰
+        try (SqlSession session = sqlSessionFactory.openSession(true)) {
+            session.getMapper(UserMapper.class).delete(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<User>()
+                            .like("name", "QueryTest_")
+            );
+        }
+
+        // 插入测试数据
+        userService.save(User.builder().name("QueryTest_Alice").age(20).build());
+        userService.save(User.builder().name("QueryTest_Bob").age(25).build());
+        userService.save(User.builder().name("OtherUser").age(30).build());
+
+        // 用 Query 对象查询
+        UserQuery query = UserQuery.builder().nameLike("QueryTest_").build();
+
+        List<User> result = userService.list(query);
+        long count = userService.count(query);
+
+        assertThat(result).hasSize(2);
+        assertThat(count).isEqualTo(2L);
+        assertThat(result).extracting(User::getName)
+                .containsExactlyInAnyOrder("QueryTest_Alice", "QueryTest_Bob");
+    }
+
+    // ==================== 测试断言 (b)：saveIdempotency 幂等检查 ====================
+
+    @Test
+    void saveIdempotency_首次成功_同名第二次抛IdempotencyException() {
+        String uniqueName = "IdempotencyUser_" + System.nanoTime();
+
+        // 首次保存成功
+        User user = User.builder().name(uniqueName).age(28).build();
+        IdempotencyRule<User> rule = IdempotencyRule.of(User::getName, uniqueName)
+                .message("用户名已存在: " + uniqueName);
+
+        boolean saved = userService.saveIdempotency(user, rule);
+        assertThat(saved).isTrue();
+
+        // 第二次保存相同 name 时应抛 IdempotencyException
+        User duplicate = User.builder().name(uniqueName).age(28).build();
+        IdempotencyRule<User> duplicateRule = IdempotencyRule.of(User::getName, uniqueName)
+                .message("用户名已存在: " + uniqueName);
+
+        assertThatThrownBy(() -> userService.saveIdempotency(duplicate, duplicateRule))
+                .isInstanceOf(IdempotencyException.class)
+                .hasMessageContaining("用户名已存在: " + uniqueName);
+    }
+
+    // ==================== 测试断言 (c)：无锁时抛配置异常 ====================
+
+    @Test
+    void saveIdempotency_未注入DistributedLock_抛IllegalStateException() {
+        User user = User.builder().name("NoLockUser_" + System.nanoTime()).age(18).build();
+        IdempotencyRule<User> rule = IdempotencyRule.of(User::getName, user.getName());
+
+        assertThatThrownBy(() -> userServiceNoLock.saveIdempotency(user, rule))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("max-lock");
+    }
+}
