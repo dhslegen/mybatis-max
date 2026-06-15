@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.dahaoshen.mybatismax.idempotency.IdempotencyRule;
-import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.query.QueryResolver;
 
 import java.util.Collection;
 import java.util.Collections;
@@ -50,13 +50,13 @@ import java.util.stream.Collectors;
 public interface IMaxService<T> extends IService<T> {
 
     /**
-     * 获取 QueryWrapperBuilder 实例，由实现类注入提供。
+     * 获取 QueryResolver 实例，由实现类注入提供。
      * <p>未注入时抛出 {@link IllegalStateException}，提示引入 mybatis-max starter。
      *
-     * @return QueryWrapperBuilder 实例
-     * @throws IllegalStateException 未注入 QueryWrapperBuilder 时抛出
+     * @return QueryResolver 实例
+     * @throws IllegalStateException 未注入 QueryResolver 时抛出
      */
-    QueryWrapperBuilder queryBuilder();
+    QueryResolver queryResolver();
 
     // ==================== Query 对象全家桶（default 方法） ====================
 
@@ -179,7 +179,7 @@ public interface IMaxService<T> extends IService<T> {
      * @return 构建好的 QueryWrapper
      */
     default <Q> QueryWrapper<T> getWrapper(Q query, Q... orQueryArray) {
-        return queryBuilder().build(query, orQueryArray);
+        return queryResolver().resolve(query, orQueryArray);
     }
 
     // ==================== 幂等写入抽象方法 ====================

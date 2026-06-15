@@ -6,7 +6,7 @@ import com.dahaoshen.maxlock.core.DistributedLock;
 import com.dahaoshen.maxlock.core.LockSpec;
 import com.dahaoshen.mybatismax.exception.IdempotencyException;
 import com.dahaoshen.mybatismax.idempotency.IdempotencyRule;
-import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.query.QueryResolver;
 import com.dahaoshen.mybatismax.service.IMaxService;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
@@ -22,7 +22,7 @@ import java.util.concurrent.Callable;
  *
  * <p><b>注入方式（setter 注入，支持可选注入）：</b>
  * <ul>
- *   <li>{@link #setQueryWrapperBuilder(QueryWrapperBuilder)}：注入 QueryWrapperBuilder，
+ *   <li>{@link #setQueryResolver(QueryResolver)}：注入 QueryResolver，
  *       使用 Query 对象方法前必须注入，否则抛 {@link IllegalStateException}。</li>
  *   <li>{@link #setDistributedLock(DistributedLock)}：注入分布式锁，
  *       使用幂等写入方法前必须注入，否则抛 {@link IllegalStateException}。</li>
@@ -34,7 +34,7 @@ import java.util.concurrent.Callable;
  * public class UserService extends MaxServiceImpl<UserMapper, User> implements IMaxService<User> {}
  *
  * // Spring 注入（starter 自动注入）
- * userService.setQueryWrapperBuilder(queryWrapperBuilder);
+ * userService.setQueryResolver(queryResolver);
  * userService.setDistributedLock(distributedLock);
  *
  * // Query 对象查询
@@ -60,11 +60,11 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
     private static final Duration LOCK_WAIT_TIME = Duration.ofSeconds(10);
 
     /**
-     * QueryWrapperBuilder，通过 setter 由 starter 或测试注入。
-     * 调用 Query 对象相关方法前必须注入，否则 {@link #queryBuilder()} 抛 {@link IllegalStateException}。
+     * QueryResolver，通过 setter 由 starter 或测试注入。
+     * 调用 Query 对象相关方法前必须注入，否则 {@link #queryResolver()} 抛 {@link IllegalStateException}。
      */
     @Setter
-    private QueryWrapperBuilder queryWrapperBuilder;
+    private QueryResolver queryResolver;
 
     /**
      * 分布式锁，通过 setter 由 starter 或测试注入。
@@ -74,7 +74,7 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
     private DistributedLock distributedLock;
 
     /**
-     * 框架依赖注入钩子：将 QueryWrapperBuilder 与（可选的）DistributedLock 直接写入<b>当前实例</b>的字段。
+     * 框架依赖注入钩子：将 QueryResolver 与（可选的）DistributedLock 直接写入<b>当前实例</b>的字段。
      *
      * <p><b>为何是 {@code final} 且用字段直写而非 setter</b>：当 Service Bean 被 CGLIB 代理
      * （如叠加 {@code @Transactional}、{@code @Lock} 等切面）时，幂等等 {@code final} 方法对 CGLIB
@@ -87,31 +87,31 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
      * 本方法声明为 {@code final} 保证在代理实例上调用时 {@code this} 即代理本身；方法体用字段直写
      * （字段访问非多态），避免调用非 {@code final} setter 又被代理委托回 target 而写不进代理自身字段。
      *
-     * @param queryWrapperBuilder QueryWrapperBuilder 实例（必填）
-     * @param distributedLock     分布式锁实例，可为 null（无 max-lock starter 时）
+     * @param queryResolver   QueryResolver 实例（必填）
+     * @param distributedLock 分布式锁实例，可为 null（无 max-lock starter 时）
      */
-    public final void applyMaxDependencies(QueryWrapperBuilder queryWrapperBuilder,
+    public final void applyMaxDependencies(QueryResolver queryResolver,
                                            DistributedLock distributedLock) {
-        this.queryWrapperBuilder = queryWrapperBuilder;
+        this.queryResolver = queryResolver;
         if (distributedLock != null) {
             this.distributedLock = distributedLock;
         }
     }
 
     /**
-     * 获取 QueryWrapperBuilder 实例。
+     * 获取 QueryResolver 实例。
      *
-     * @return QueryWrapperBuilder 实例
+     * @return QueryResolver 实例
      * @throws IllegalStateException 未注入时抛出，提示引入 mybatis-max starter
      */
     @Override
-    public QueryWrapperBuilder queryBuilder() {
-        if (queryWrapperBuilder == null) {
+    public QueryResolver queryResolver() {
+        if (queryResolver == null) {
             throw new IllegalStateException(
-                    "QueryWrapperBuilder 未注入。请引入 mybatis-max-spring-boot-starter 或手动调用 " +
-                    "setQueryWrapperBuilder(QueryWrapperBuilder.builder().build())。");
+                    "QueryResolver 未注入。请引入 mybatis-max-spring-boot-starter 或手动调用 " +
+                    "setQueryResolver(QueryResolver.builder().build())。");
         }
-        return queryWrapperBuilder;
+        return queryResolver;
     }
 
     // ==================== 幂等写入方法 ====================

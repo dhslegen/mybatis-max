@@ -14,7 +14,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.dahaoshen.maxlock.local.LocalJvmDistributedLock;
 import com.dahaoshen.mybatismax.exception.IdempotencyException;
 import com.dahaoshen.mybatismax.idempotency.IdempotencyRule;
-import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.query.QueryResolver;
 import com.dahaoshen.mybatismax.service.impl.MaxServiceImpl;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -48,7 +48,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * <p>测试四条核心断言：
  * <ol>
  *   <li>Query 对象 list/count：插入数据后用 {@code UserQuery{nameLike}} 查询命中。</li>
- *   <li>非 public Query 类也能正确查询：验证 {@code QueryWrapperBuilder.readProperty} 的 setAccessible 修复。</li>
+ *   <li>非 public Query 类也能正确查询：验证 {@code QueryResolver.readProperty} 的 setAccessible 修复。</li>
  *   <li>幂等 saveIdempotency：首次保存成功；同名第二次保存抛 {@link IdempotencyException}。</li>
  *   <li>幂等无锁场景：不提供 DistributedLock 时调用幂等方法抛 {@link IllegalStateException}。</li>
  * </ol>
@@ -78,7 +78,7 @@ class MaxServiceIT {
 
     /**
      * Query 对象：nameLike 通过命名约定触发 LIKE 查询。
-     * <p>故意声明为非 public 的 static 内部类，验证 QueryWrapperBuilder.readProperty
+     * <p>故意声明为非 public 的 static 内部类，验证 QueryResolver.readProperty
      * 添加 setAccessible(true) 后非 public 类也能正确反射取值。
      */
     @Data
@@ -130,20 +130,20 @@ class MaxServiceIT {
         // 3. 构建 MBP SqlSessionFactory
         sqlSessionFactory = buildSqlSessionFactory(dataSource);
 
-        // 4. 构建 QueryWrapperBuilder
-        QueryWrapperBuilder queryWrapperBuilder = QueryWrapperBuilder.builder()
+        // 4. 构建 QueryResolver
+        QueryResolver queryResolver = QueryResolver.builder()
                 .dbType(DbType.H2)
                 .build();
 
         // 5. 初始化 userService（带锁）
         userService = new UserService();
-        userService.setQueryWrapperBuilder(queryWrapperBuilder);
+        userService.setQueryResolver(queryResolver);
         userService.setDistributedLock(new LocalJvmDistributedLock());
         injectDependencies(userService, sqlSessionFactory);
 
         // 6. 初始化 userServiceNoLock（无锁）
         userServiceNoLock = new UserServiceNoLock();
-        userServiceNoLock.setQueryWrapperBuilder(queryWrapperBuilder);
+        userServiceNoLock.setQueryResolver(queryResolver);
         // 故意不注入 distributedLock
         injectDependencies(userServiceNoLock, sqlSessionFactory);
     }
