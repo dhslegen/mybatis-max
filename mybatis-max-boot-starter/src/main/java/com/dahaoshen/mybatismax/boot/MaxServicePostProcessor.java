@@ -55,16 +55,21 @@ public class MaxServicePostProcessor implements BeanPostProcessor {
     public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
         Object target = unwrapTarget(bean);
         if (target instanceof MaxServiceImpl) {
-            MaxServiceImpl<?, ?> service = (MaxServiceImpl<?, ?>) target;
-            service.setQueryWrapperBuilder(queryWrapperBuilder);
-            log.debug("MaxServicePostProcessor: 注入 QueryWrapperBuilder → {}", beanName);
-
             DistributedLock lock = distributedLockProvider.getIfAvailable();
+
+            // 注入 target：供非 final 方法（如 Query 对象方法）经 AOP 委托后以 this==target 读取
+            ((MaxServiceImpl<?, ?>) target).applyMaxDependencies(queryWrapperBuilder, lock);
+
+            // 若 bean 是 CGLIB 代理且与 target 不同，再注入代理自身字段：
+            // final 方法（幂等方法）对 CGLIB 不可见、以 this==代理 执行，否则读不到依赖。
+            if (bean != target && bean instanceof MaxServiceImpl) {
+                ((MaxServiceImpl<?, ?>) bean).applyMaxDependencies(queryWrapperBuilder, lock);
+            }
+
             if (lock != null) {
-                service.setDistributedLock(lock);
-                log.debug("MaxServicePostProcessor: 注入 DistributedLock → {}", beanName);
+                log.debug("MaxServicePostProcessor: 注入 QueryWrapperBuilder + DistributedLock → {}", beanName);
             } else {
-                log.debug("MaxServicePostProcessor: 未找到 DistributedLock Bean，跳过注入 → {}（幂等方法调用时将抛出配置异常）",
+                log.debug("MaxServicePostProcessor: 注入 QueryWrapperBuilder（未找到 DistributedLock Bean，幂等方法调用时将抛配置异常）→ {}",
                         beanName);
             }
         }

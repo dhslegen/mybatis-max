@@ -289,6 +289,66 @@ class MybatisMaxAutoConfigurationTest {
     }
 
     /**
+     * 回归：CGLIB 代理的 Service，其<b>代理实例自身</b>的 distributedLock 字段也必须被注入。
+     * <p>幂等方法在 MaxServiceImpl 中是 {@code final}，对 CGLIB 不可见、不会被拦截委托，调用以
+     * {@code this == 代理} 执行 → 读代理自身字段。若 MaxServicePostProcessor 只注入 target（旧缺陷），
+     * 代理字段为 null，真实容器中幂等写入会抛 "DistributedLock 未注入"。本测试在单元层（无需 MySQL）
+     * 守护该修复：注入后代理与 target 两份字段都应非空。
+     */
+    @Test
+    void CGLIB代理的Service其代理自身也被注入DistributedLock() {
+        contextRunner
+                .withUserConfiguration(ProxiedServiceWithLockConfiguration.class)
+                .run(context -> {
+                    Object bean = context.getBean("proxiedUserServiceWithLock");
+                    assertThat(org.springframework.aop.support.AopUtils.isAopProxy(bean)).isTrue();
+
+                    java.lang.reflect.Field lockField = com.dahaoshen.mybatismax.service.impl.MaxServiceImpl.class
+                            .getDeclaredField("distributedLock");
+                    lockField.setAccessible(true);
+
+                    // 关键断言：代理实例自身字段被注入（final 幂等方法以 this==代理 执行时可读到）
+                    assertThat(lockField.get(bean))
+                            .as("代理自身的 distributedLock 字段应被注入（修复 final 幂等方法在代理上读 null 的缺陷）")
+                            .isNotNull();
+
+                    // target 同样应被注入（供非 final 方法经 AOP 委托后以 this==target 读取）
+                    Object target = org.springframework.aop.framework.AopProxyUtils.getSingletonTarget(bean);
+                    assertThat(lockField.get(target))
+                            .as("底层 target 的 distributedLock 字段应被注入")
+                            .isNotNull();
+                });
+    }
+
+    /**
+     * 提供 CGLIB 代理的 MaxServiceImpl 子类 + 一个 DistributedLock Bean 的配置。
+     */
+    @Configuration
+    static class ProxiedServiceWithLockConfiguration {
+
+        @Bean
+        public TestUserMapper testUserMapper() {
+            return mock(TestUserMapper.class);
+        }
+
+        @Bean
+        public com.dahaoshen.maxlock.core.DistributedLock distributedLock() {
+            return new com.dahaoshen.maxlock.local.LocalJvmDistributedLock();
+        }
+
+        @Bean
+        public Object proxiedUserServiceWithLock() {
+            ProxiedUserService target = new ProxiedUserService();
+            org.springframework.aop.framework.ProxyFactory factory =
+                    new org.springframework.aop.framework.ProxyFactory(target);
+            factory.setProxyTargetClass(true); // CGLIB 子类代理
+            factory.addAdvice((org.aopalliance.intercept.MethodInterceptor)
+                    org.aopalliance.intercept.MethodInvocation::proceed);
+            return factory.getProxy();
+        }
+    }
+
+    /**
      * 非代理 MaxServiceImpl 子类 Bean 的配置（验证 unwrapTarget 对 bean 本身回退）。
      */
     @Configuration

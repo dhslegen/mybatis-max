@@ -74,6 +74,31 @@ public abstract class MaxServiceImpl<M extends BaseMapper<T>, T>
     private DistributedLock distributedLock;
 
     /**
+     * 框架依赖注入钩子：将 QueryWrapperBuilder 与（可选的）DistributedLock 直接写入<b>当前实例</b>的字段。
+     *
+     * <p><b>为何是 {@code final} 且用字段直写而非 setter</b>：当 Service Bean 被 CGLIB 代理
+     * （如叠加 {@code @Transactional}、{@code @Lock} 等切面）时，幂等等 {@code final} 方法对 CGLIB
+     * 不可见、不会被拦截委托，调用以 {@code this == 代理实例} 执行，读取的是代理自身的字段。
+     * 因此后置处理器必须同时把依赖写入<b>代理实例</b>与<b>底层 target</b>两份字段：
+     * <ul>
+     *   <li>非 {@code final} 方法（如 Query 对象方法）经 AOP 委托后以 {@code this == target} 执行 → 读 target 字段；</li>
+     *   <li>{@code final} 方法（幂等方法）以 {@code this == 代理} 执行 → 读代理字段。</li>
+     * </ul>
+     * 本方法声明为 {@code final} 保证在代理实例上调用时 {@code this} 即代理本身；方法体用字段直写
+     * （字段访问非多态），避免调用非 {@code final} setter 又被代理委托回 target 而写不进代理自身字段。
+     *
+     * @param queryWrapperBuilder QueryWrapperBuilder 实例（必填）
+     * @param distributedLock     分布式锁实例，可为 null（无 max-lock starter 时）
+     */
+    public final void applyMaxDependencies(QueryWrapperBuilder queryWrapperBuilder,
+                                           DistributedLock distributedLock) {
+        this.queryWrapperBuilder = queryWrapperBuilder;
+        if (distributedLock != null) {
+            this.distributedLock = distributedLock;
+        }
+    }
+
+    /**
      * 获取 QueryWrapperBuilder 实例。
      *
      * @return QueryWrapperBuilder 实例
