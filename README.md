@@ -44,7 +44,7 @@ MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
 <dependency>
     <groupId>com.dahaoshen</groupId>
     <artifactId>mybatis-max-spring-boot3-starter</artifactId>
-    <version>1.1.0</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -166,7 +166,7 @@ max:
 | 模块 | 说明 |
 |------|------|
 | mybatis-max-annotation | `Direction` 枚举 + `@Priority` 注解（零依赖） |
-| mybatis-max-core | `QueryWrapperBuilder`、方言 SPI、条件策略 SPI、`StringKit`、`JsonbTypeHandler` |
+| mybatis-max-core | `QueryResolver`、方言 SPI、条件策略 SPI、`StringKit`、`JsonbTypeHandler` |
 | mybatis-max-extension | `IMaxService`、`MaxServiceImpl`、`IdempotencyRule`、自动填充 |
 | mybatis-max-boot-starter | Spring Boot 2.x 自动装配 |
 | mybatis-max-spring-boot3-starter | Spring Boot 3.x 自动装配 |
