@@ -1,7 +1,7 @@
 package com.dahaoshen.mybatismax.boot3;
 
 import com.dahaoshen.maxlock.core.DistributedLock;
-import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.query.QueryResolver;
 import com.dahaoshen.mybatismax.service.impl.MaxServiceImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.framework.AopProxyUtils;
@@ -12,7 +12,7 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 
 /**
  * MaxServiceImpl BeanPostProcessor：为所有继承 {@link MaxServiceImpl} 的 Service Bean
- * 自动注入 {@link QueryWrapperBuilder} 和（可选的）{@link DistributedLock}。
+ * 自动注入 {@link QueryResolver} 和（可选的）{@link DistributedLock}。
  * <p>
  * DistributedLock 通过 {@link ObjectProvider} 软引用，无 max-lock starter 时不报错，
  * 仅在调用幂等方法时才由 MaxServiceImpl 本身抛出配置异常。
@@ -23,18 +23,18 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 @Slf4j
 public class MaxServicePostProcessor implements BeanPostProcessor {
 
-    private final QueryWrapperBuilder queryWrapperBuilder;
+    private final QueryResolver queryResolver;
     private final ObjectProvider<DistributedLock> distributedLockProvider;
 
     /**
      * 构造 MaxServicePostProcessor。
      *
-     * @param queryWrapperBuilder    QueryWrapperBuilder Bean
+     * @param queryResolver    QueryResolver Bean
      * @param distributedLockProvider DistributedLock 提供者（可选，无 max-lock 时注入空 provider）
      */
-    public MaxServicePostProcessor(QueryWrapperBuilder queryWrapperBuilder,
+    public MaxServicePostProcessor(QueryResolver queryResolver,
                                    ObjectProvider<DistributedLock> distributedLockProvider) {
-        this.queryWrapperBuilder = queryWrapperBuilder;
+        this.queryResolver = queryResolver;
         this.distributedLockProvider = distributedLockProvider;
     }
 
@@ -58,18 +58,18 @@ public class MaxServicePostProcessor implements BeanPostProcessor {
             DistributedLock lock = distributedLockProvider.getIfAvailable();
 
             // 注入 target：供非 final 方法（如 Query 对象方法）经 AOP 委托后以 this==target 读取
-            ((MaxServiceImpl<?, ?>) target).applyMaxDependencies(queryWrapperBuilder, lock);
+            ((MaxServiceImpl<?, ?>) target).applyMaxDependencies(queryResolver, lock);
 
             // 若 bean 是 CGLIB 代理且与 target 不同，再注入代理自身字段：
             // final 方法（幂等方法）对 CGLIB 不可见、以 this==代理 执行，否则读不到依赖。
             if (bean != target && bean instanceof MaxServiceImpl) {
-                ((MaxServiceImpl<?, ?>) bean).applyMaxDependencies(queryWrapperBuilder, lock);
+                ((MaxServiceImpl<?, ?>) bean).applyMaxDependencies(queryResolver, lock);
             }
 
             if (lock != null) {
-                log.debug("MaxServicePostProcessor: 注入 QueryWrapperBuilder + DistributedLock → {}", beanName);
+                log.debug("MaxServicePostProcessor: 注入 QueryResolver + DistributedLock → {}", beanName);
             } else {
-                log.debug("MaxServicePostProcessor: 注入 QueryWrapperBuilder（未找到 DistributedLock Bean，幂等方法调用时将抛配置异常）→ {}",
+                log.debug("MaxServicePostProcessor: 注入 QueryResolver（未找到 DistributedLock Bean，幂等方法调用时将抛配置异常）→ {}",
                         beanName);
             }
         }

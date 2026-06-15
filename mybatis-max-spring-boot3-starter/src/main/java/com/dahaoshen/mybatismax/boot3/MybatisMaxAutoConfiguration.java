@@ -7,7 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerIntercept
 import com.dahaoshen.maxlock.core.DistributedLock;
 import com.dahaoshen.mybatismax.handler.JsonbTypeHandler;
 import com.dahaoshen.mybatismax.query.QuerySettings;
-import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.query.QueryResolver;
 import com.dahaoshen.mybatismax.support.DbTypeDetector;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.ibatis.type.ArrayTypeHandler;
@@ -26,7 +26,7 @@ import org.springframework.context.annotation.Bean;
 import javax.sql.DataSource;
 
 /**
- * mybatis-max Spring Boot 3 自动装配：QueryWrapperBuilder、分页插件、自动填充、TypeHandler、Service 注入。
+ * mybatis-max Spring Boot 3 自动装配：QueryResolver、分页插件、自动填充、TypeHandler、Service 注入。
  * <p>
  * 所有 Bean 均使用 {@link ConditionalOnMissingBean} 保护，允许用户自定义覆盖。
  * 分页插件需要 {@code mybatis-plus-jsqlparser} 在 classpath（{@code pagination-enabled=true} 时装配）。
@@ -41,31 +41,31 @@ import javax.sql.DataSource;
 public class MybatisMaxAutoConfiguration {
 
     // -------------------------------------------------------------------------
-    // QueryWrapperBuilder
+    // QueryResolver
     // -------------------------------------------------------------------------
 
     /**
-     * 装配 QueryWrapperBuilder Bean。
+     * 装配 QueryResolver Bean。
      * <p>
      * db-type=auto 时通过 DataSource 自动检测；否则使用配置值。
      *
      * @param properties         mybatis-max 配置属性
      * @param dataSourceProvider DataSource 提供者（可选，自动检测时使用）
-     * @return QueryWrapperBuilder 实例
+     * @return QueryResolver 实例
      */
     @Bean
-    @ConditionalOnMissingBean(QueryWrapperBuilder.class)
-    public QueryWrapperBuilder queryWrapperBuilder(MybatisMaxProperties properties,
+    @ConditionalOnMissingBean(QueryResolver.class)
+    public QueryResolver queryResolver(MybatisMaxProperties properties,
                                                    ObjectProvider<DataSource> dataSourceProvider) {
         DbType dbType = resolveDbType(properties, dataSourceProvider);
-        log.info("mybatis-max: 装配 QueryWrapperBuilder，DbType={}", dbType);
+        log.info("mybatis-max: 装配 QueryResolver，DbType={}", dbType);
         // 显式将已 resolve 的 DbType 写回 QuerySettings：
         // toQuerySettings() 仅映射 query.* 子配置，dbType 为 null，
         // 否则 QuerySettings.isPgcryptoAvailable()（判断 POSTGRE_SQL==dbType）恒 false，
         // PostgreSQL AES/pgcrypto 解密将永久失效。
         QuerySettings settings = properties.toQuerySettings();
         settings.setDbType(dbType);
-        return QueryWrapperBuilder.builder()
+        return QueryResolver.builder()
                 .dbType(dbType)
                 .settings(settings)
                 .build();
@@ -224,15 +224,15 @@ public class MybatisMaxAutoConfiguration {
     /**
      * 装配 MaxServicePostProcessor，为所有 MaxServiceImpl Bean 注入依赖。
      *
-     * @param queryWrapperBuilder     QueryWrapperBuilder Bean
+     * @param queryResolver     QueryResolver Bean
      * @param distributedLockProvider DistributedLock 提供者（可选）
      * @return MaxServicePostProcessor 实例
      */
     @Bean
     @ConditionalOnMissingBean(MaxServicePostProcessor.class)
     public MaxServicePostProcessor maxServicePostProcessor(
-            QueryWrapperBuilder queryWrapperBuilder,
+            QueryResolver queryResolver,
             ObjectProvider<DistributedLock> distributedLockProvider) {
-        return new MaxServicePostProcessor(queryWrapperBuilder, distributedLockProvider);
+        return new MaxServicePostProcessor(queryResolver, distributedLockProvider);
     }
 }

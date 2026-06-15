@@ -44,7 +44,7 @@ public class MybatisMaxProperties {
     private TypeHandlerConfig typeHandlers = new TypeHandlerConfig();
 
     /**
-     * QueryWrapperBuilder 配置。
+     * QueryResolver 配置。
      */
     @NestedConfigurationProperty
     private QueryConfig query = new QueryConfig();
@@ -140,7 +140,7 @@ public class MybatisMaxProperties {
     }
 
     /**
-     * QueryWrapperBuilder 配置。
+     * QueryResolver 配置。
      */
     @Data
     public static class QueryConfig {
