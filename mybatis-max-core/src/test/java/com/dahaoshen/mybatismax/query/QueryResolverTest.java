@@ -13,7 +13,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class QueryWrapperBuilderTest {
+class QueryResolverTest {
 
     @Data
     static class UserQuery {
@@ -41,21 +41,21 @@ class QueryWrapperBuilderTest {
         private String nameLike;
     }
 
-    private QueryWrapperBuilder builder() {
-        return QueryWrapperBuilder.builder().dbType(DbType.MYSQL).build();
+    private QueryResolver resolver() {
+        return QueryResolver.builder().dbType(DbType.MYSQL).build();
     }
 
-    private QueryWrapperBuilder builderNoCamel() {
+    private QueryResolver resolverNoCamel() {
         QuerySettings s = new QuerySettings();
         s.setCamelToUnderscore(false);
-        return QueryWrapperBuilder.builder().dbType(DbType.MYSQL).settings(s).build();
+        return QueryResolver.builder().dbType(DbType.MYSQL).settings(s).build();
     }
 
     @Test
     void like后缀生成LIKE条件() {
         UserQuery q = new UserQuery();
         q.setNameLike("john");
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         assertThat(w.getCustomSqlSegment().toUpperCase()).contains("LIKE");
     }
 
@@ -64,7 +64,7 @@ class QueryWrapperBuilderTest {
         UserQuery q = new UserQuery();
         q.setAgeStart(18);
         q.setAgeEnd(60);
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         String sql = w.getCustomSqlSegment();
         assertThat(sql).contains(">=").contains("<=");
     }
@@ -73,7 +73,7 @@ class QueryWrapperBuilderTest {
     void 集合生成IN条件() {
         UserQuery q = new UserQuery();
         q.setIds(Arrays.asList(1L, 2L, 3L));
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         assertThat(w.getCustomSqlSegment().toUpperCase()).contains("IN");
     }
 
@@ -81,7 +81,7 @@ class QueryWrapperBuilderTest {
     void Direction字段生成ORDER_BY() {
         UserQuery q = new UserQuery();
         q.setCreateTimeOrder(Direction.DESC);
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         assertThat(w.getCustomSqlSegment().toUpperCase()).contains("ORDER BY");
     }
 
@@ -89,15 +89,15 @@ class QueryWrapperBuilderTest {
     void 普通字段非空生成等于_空值跳过() {
         UserQuery q = new UserQuery();
         q.setStatus("ACTIVE");
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         assertThat(w.getCustomSqlSegment()).contains("=");
         // 全空查询对象不产生条件
-        assertThat(builder().build(new UserQuery()).getCustomSqlSegment()).isEmpty();
+        assertThat(resolver().resolve(new UserQuery()).getCustomSqlSegment()).isEmpty();
     }
 
     @Test
     void null查询对象返回null() {
-        assertThat(builder().build(null)).isNull();
+        assertThat(resolver().resolve(null)).isNull();
     }
 
     // -----------------------------------------------------------------------
@@ -108,7 +108,7 @@ class QueryWrapperBuilderTest {
     void notIds集合生成NOT_IN() {
         UserQuery q = new UserQuery();
         q.setNotIds(Arrays.asList(10L, 20L));
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         String sql = w.getCustomSqlSegment().toUpperCase();
         assertThat(sql).contains("NOT IN");
     }
@@ -118,7 +118,7 @@ class QueryWrapperBuilderTest {
         // annotationIds 属性名中含 "not" 子串（annot-ation），但不在首尾，应生成 IN 而非 NOT IN
         UserQuery q = new UserQuery();
         q.setAnnotationIds(Arrays.asList(1L, 2L, 3L));
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         String sql = w.getCustomSqlSegment().toUpperCase();
         assertThat(sql).contains("IN");
         assertThat(sql).doesNotContain("NOT IN");
@@ -133,7 +133,7 @@ class QueryWrapperBuilderTest {
         // 默认 camelToUnderscore=true；email 推导为 email，生成 email = ?
         AutoColumnQuery q = new AutoColumnQuery();
         q.setEmail("test@example.com");
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         String sql = w.getCustomSqlSegment();
         assertThat(sql).contains("email");
         assertThat(sql).contains("=");
@@ -144,7 +144,7 @@ class QueryWrapperBuilderTest {
         // userType → user_type
         AutoColumnQuery q = new AutoColumnQuery();
         q.setUserType("ADMIN");
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         String sql = w.getCustomSqlSegment();
         assertThat(sql).contains("user_type");
         assertThat(sql).contains("=");
@@ -156,7 +156,7 @@ class QueryWrapperBuilderTest {
         q.setEmail("test@example.com");
         q.setUserType("ADMIN");
         // camelToUnderscore=false 时，无 @TableField 字段被忽略，不产生任何条件
-        QueryWrapper<Object> w = builderNoCamel().build(q);
+        QueryWrapper<Object> w = resolverNoCamel().resolve(q);
         assertThat(w.getCustomSqlSegment()).isEmpty();
     }
 
@@ -165,7 +165,7 @@ class QueryWrapperBuilderTest {
         // nameLike 无 @TableField → 推导列名 name_like，按 eq 处理，不走 LIKE 策略
         AutoColumnQuery q = new AutoColumnQuery();
         q.setNameLike("john");
-        QueryWrapper<Object> w = builder().build(q);
+        QueryWrapper<Object> w = resolver().resolve(q);
         String sql = w.getCustomSqlSegment();
         // 推导列走 eq，列名 name_like 后应紧跟 = 而非 LIKE 关键词
         // 使用正则断言：name_like = 而非 name_like LIKE

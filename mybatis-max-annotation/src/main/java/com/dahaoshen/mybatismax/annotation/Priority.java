@@ -10,7 +10,7 @@ import java.lang.annotation.Target;
  * 排序优先级注解，数字越小优先级越高。
  * 用于 Query 对象字段转 SQL 片段时控制排序顺序，数字越小越靠前，
  * 尤其适用于多个排序字段同时存在的场景。
- * <p>仅可标注在字段上（QueryWrapperBuilder 只扫描声明字段）。
+ * <p>仅可标注在字段上（QueryResolver 只扫描声明字段）。
  *
  * @author zhaowenhao
  * @since 2026-06-12

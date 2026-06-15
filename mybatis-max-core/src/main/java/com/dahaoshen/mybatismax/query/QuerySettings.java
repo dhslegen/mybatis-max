@@ -7,7 +7,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * QueryWrapperBuilder 配置（纯 POJO，不依赖 Spring）。
+ * QueryResolver 配置（纯 POJO，不依赖 Spring）。
  * <p>
  * starter 模块通过 {@code @ConfigurationProperties} 将 yaml 配置映射进来；
  * 测试或非 Spring 环境直接 new 并 set 即可。
