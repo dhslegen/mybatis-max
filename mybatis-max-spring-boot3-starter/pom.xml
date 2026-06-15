@@ -25,6 +25,15 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- 对齐 slf4j 到 Boot 3 版本：父 pom 钉死的 slf4j-api 1.7.36（Java 8/Boot 2 基线）
+                 在 dependencyManagement 中比导入的 spring-boot 3 BOM「更近」而胜出，会与 Boot 3 的
+                 logback 1.5.x 冲突（LoggerFactory is not a Logback LoggerContext）。此处在本模块就近覆盖，
+                 使 slf4j-api 与 logback/jul-to-slf4j 同为 2.0.x。 -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>2.0.17</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
