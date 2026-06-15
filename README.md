@@ -40,26 +40,22 @@ MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
 ### 1. 引入依赖
 
 ```xml
-<!-- Spring Boot 3.x -->
+<!-- Spring Boot 3.x：唯一需要引入的依赖 -->
 <dependency>
     <groupId>com.dahaoshen</groupId>
     <artifactId>mybatis-max-spring-boot3-starter</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
 </dependency>
 ```
 
 Spring Boot 2.x 将 starter 换为 `mybatis-max-boot-starter`。
 
-幂等功能需额外引入 max-lock starter：
-
-```xml
-<!-- 幂等功能（Spring Boot 3.x） -->
-<dependency>
-    <groupId>com.dahaoshen</groupId>
-    <artifactId>max-lock-spring-boot3-starter</artifactId>
-    <version>1.0.0</version>
-</dependency>
-```
+> **幂等功能开箱即用**：自 1.1.0 起，分布式锁 max-lock 及其 Redis 实现 redisson 已作为非可选传递依赖随 starter 引入，**无需再额外声明 max-lock / redisson 依赖，也无需自己注册 `RedissonClient` Bean**。
+> 是否启用 Redis 分布式锁由 max-lock **按配置自动探测**决策（约定优于配置）：
+> - 配置了 `max.lock.redis.*`（或 `spring.data.redis.*`）且能连通 → 启用 Redis 分布式锁；
+> - 连不通 → 启动日志醒目告警并自动回退本地 JVM 锁（应用不崩溃）；
+> - 完全不配置 → 直接使用本地 JVM 锁；
+> - 已有自定义 `RedissonClient` Bean（如用了 redisson-spring-boot-starter）→ 自动复用，互不冲突。
 
 ### 2. 定义 Query 对象
 
@@ -128,7 +124,7 @@ public class UserServiceImpl extends MaxServiceImpl<UserMapper, User>
 }
 ```
 
-### 5. 幂等操作（需引入 max-lock）
+### 5. 幂等操作（开箱即用，无需额外依赖）
 
 ```java
 // 幂等新建：username 唯一，重复调用不会插入两条
@@ -154,6 +150,15 @@ mybatis-max:
   dialect: auto
   # Query 对象 null 值处理策略：ignore（默认，忽略 null）/ include
   null-strategy: ignore
+
+# 分布式锁（幂等所用）：约定优于配置，默认 auto。
+# 仅在需要 Redis 分布式锁时配置以下任一来源即可，无需引入任何额外依赖。
+max:
+  lock:
+    # provider: auto      # auto(默认) / redisson(强制，缺连接配置或连不通则启动报错) / local / none
+    redis:
+      address: redis://127.0.0.1:6379   # 或用 host/port；也可直接复用 spring.data.redis.*
+      # probe-timeout: 1000             # 连通探测超时(ms)，连不通则醒目告警并回退本地锁
 ```
 
 ## 模块

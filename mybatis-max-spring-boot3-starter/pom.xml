@@ -43,12 +43,11 @@
             <groupId>com.dahaoshen</groupId>
             <artifactId>mybatis-max-extension</artifactId>
         </dependency>
-        <!-- max-lock Spring Boot 3 Starter（可选） -->
+        <!-- max-lock Spring Boot 3 Starter：随 mybatis-max 传递引入，内含分布式锁与（按配置探测的）Redis 实现 -->
         <dependency>
             <groupId>com.dahaoshen</groupId>
             <artifactId>max-lock-spring-boot3-starter</artifactId>
             <version>${max-lock.version}</version>
-            <optional>true</optional>
         </dependency>
         <!-- MyBatis Plus Spring Boot 3 Starter -->
         <dependency>

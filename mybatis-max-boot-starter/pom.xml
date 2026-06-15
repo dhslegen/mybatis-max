@@ -29,12 +29,11 @@
             <groupId>com.dahaoshen</groupId>
             <artifactId>mybatis-max-extension</artifactId>
         </dependency>
-        <!-- max-lock Boot 2 Starter（可选） -->
+        <!-- max-lock Boot 2 Starter：随 mybatis-max 传递引入，内含分布式锁与（按配置探测的）Redis 实现 -->
         <dependency>
             <groupId>com.dahaoshen</groupId>
             <artifactId>max-lock-boot-starter</artifactId>
             <version>${max-lock.version}</version>
-            <optional>true</optional>
         </dependency>
         <!-- MyBatis Plus Boot 2 Starter -->
         <dependency>
