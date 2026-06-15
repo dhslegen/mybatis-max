@@ -4,7 +4,7 @@ import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.dahaoshen.mybatismax.query.QuerySettings;
-import com.dahaoshen.mybatismax.query.QueryWrapperBuilder;
+import com.dahaoshen.mybatismax.query.QueryResolver;
 import lombok.Data;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -52,14 +52,14 @@ class MybatisMaxAutoConfigurationTest {
     }
 
     /**
-     * 用户自定义 QueryWrapperBuilder 的测试配置类。
+     * 用户自定义 QueryResolver 的测试配置类。
      */
     @Configuration
-    static class CustomQueryWrapperBuilderConfiguration {
+    static class CustomQueryResolverConfiguration {
 
         @Bean
-        public QueryWrapperBuilder customQueryWrapperBuilder() {
-            return QueryWrapperBuilder.builder().build();
+        public QueryResolver customQueryResolver() {
+            return QueryResolver.builder().build();
         }
     }
 
@@ -71,18 +71,18 @@ class MybatisMaxAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(MybatisMaxAutoConfiguration.class));
 
     // -------------------------------------------------------------------------
-    // 测试 1：默认装配 QueryWrapperBuilder
+    // 测试 1：默认装配 QueryResolver
     // -------------------------------------------------------------------------
 
     /**
-     * 默认配置下应装配 QueryWrapperBuilder Bean，DbType 由 DataSource 自动探测（H2）。
+     * 默认配置下应装配 QueryResolver Bean，DbType 由 DataSource 自动探测（H2）。
      */
     @Test
-    void 默认配置下装配QueryWrapperBuilder() {
+    void 默认配置下装配QueryResolver() {
         contextRunner.run(context -> {
-            assertThat(context).hasSingleBean(QueryWrapperBuilder.class);
+            assertThat(context).hasSingleBean(QueryResolver.class);
             // 验证 Bean 可以正常使用
-            QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+            QueryResolver builder = context.getBean(QueryResolver.class);
             assertThat(builder).isNotNull();
         });
     }
@@ -120,7 +120,7 @@ class MybatisMaxAutoConfigurationTest {
                     assertThat(context).doesNotHaveBean(
                             com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor.class);
                     // 其余装配不受影响
-                    assertThat(context).hasSingleBean(QueryWrapperBuilder.class);
+                    assertThat(context).hasSingleBean(QueryResolver.class);
                 });
     }
 
@@ -151,21 +151,21 @@ class MybatisMaxAutoConfigurationTest {
     }
 
     // -------------------------------------------------------------------------
-    // 测试 4：用户自定义 QueryWrapperBuilder 优先（@ConditionalOnMissingBean）
+    // 测试 4：用户自定义 QueryResolver 优先（@ConditionalOnMissingBean）
     // -------------------------------------------------------------------------
 
     /**
-     * 用户自定义 QueryWrapperBuilder Bean 时，自动装配不覆盖用户的 Bean。
+     * 用户自定义 QueryResolver Bean 时，自动装配不覆盖用户的 Bean。
      */
     @Test
-    void 用户自定义QueryWrapperBuilder优先() {
+    void 用户自定义QueryResolver优先() {
         contextRunner
-                .withUserConfiguration(CustomQueryWrapperBuilderConfiguration.class)
+                .withUserConfiguration(CustomQueryResolverConfiguration.class)
                 .run(context -> {
-                    assertThat(context).hasSingleBean(QueryWrapperBuilder.class);
+                    assertThat(context).hasSingleBean(QueryResolver.class);
                     // 验证是用户自定义的 Bean（通过 Bean name 区分）
-                    assertThat(context.containsBean("customQueryWrapperBuilder")).isTrue();
-                    assertThat(context.containsBean("queryWrapperBuilder")).isFalse();
+                    assertThat(context.containsBean("customQueryResolver")).isTrue();
+                    assertThat(context.containsBean("queryResolver")).isFalse();
                 });
     }
 
@@ -181,13 +181,13 @@ class MybatisMaxAutoConfigurationTest {
         contextRunner
                 .withPropertyValues("mybatis-max.query.disabled-strategies=like")
                 .run(context -> {
-                    QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+                    QueryResolver builder = context.getBean(QueryResolver.class);
 
                     // 构造包含 nameLike 字段的查询对象
                     TestQuery query = new TestQuery();
                     query.setNameLike("alice");
 
-                    QueryWrapper<Object> wrapper = builder.build(query);
+                    QueryWrapper<Object> wrapper = builder.resolve(query);
                     String sql = wrapper.getCustomSqlSegment().toUpperCase();
 
                     // like 策略被禁用时，nameLike 应退化为 eq（= 而非 LIKE）
@@ -202,12 +202,12 @@ class MybatisMaxAutoConfigurationTest {
     @Test
     void 默认配置下nameLike生成LIKE条件() {
         contextRunner.run(context -> {
-            QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+            QueryResolver builder = context.getBean(QueryResolver.class);
 
             TestQuery query = new TestQuery();
             query.setNameLike("alice");
 
-            QueryWrapper<Object> wrapper = builder.build(query);
+            QueryWrapper<Object> wrapper = builder.resolve(query);
             String sql = wrapper.getCustomSqlSegment().toUpperCase();
 
             assertThat(sql).contains("LIKE");
@@ -220,7 +220,7 @@ class MybatisMaxAutoConfigurationTest {
 
     /**
      * db-type=postgresql + query.postgresql.pgcrypto-enabled=true 时，
-     * 装配出的 QueryWrapperBuilder 其 settings 的 isPgcryptoAvailable() 应为 true。
+     * 装配出的 QueryResolver 其 settings 的 isPgcryptoAvailable() 应为 true。
      * <p>验证修复：toQuerySettings() 不携带 dbType，装配时显式 setDbType(dbType)，
      * 否则 isPgcryptoAvailable()（POSTGRE_SQL==dbType）恒 false，PG 解密永久失效。
      */
@@ -231,7 +231,7 @@ class MybatisMaxAutoConfigurationTest {
                         "mybatis-max.db-type=postgresql",
                         "mybatis-max.query.postgresql.pgcrypto-enabled=true")
                 .run(context -> {
-                    QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+                    QueryResolver builder = context.getBean(QueryResolver.class);
                     QuerySettings settings = builder.getSettings();
                     assertThat(settings.getDbType()).isEqualTo(DbType.POSTGRE_SQL);
                     assertThat(settings.isPgcryptoAvailable())
@@ -250,7 +250,7 @@ class MybatisMaxAutoConfigurationTest {
                         "mybatis-max.db-type=mysql",
                         "mybatis-max.query.postgresql.pgcrypto-enabled=true")
                 .run(context -> {
-                    QueryWrapperBuilder builder = context.getBean(QueryWrapperBuilder.class);
+                    QueryResolver builder = context.getBean(QueryResolver.class);
                     QuerySettings settings = builder.getSettings();
                     assertThat(settings.getDbType()).isEqualTo(DbType.MYSQL);
                     assertThat(settings.isPgcryptoAvailable()).isFalse();
@@ -263,13 +263,13 @@ class MybatisMaxAutoConfigurationTest {
 
     /**
      * 当 MaxServiceImpl 子类 Bean 被 CGLIB AOP 代理（如 @Transactional 增强）时，
-     * MaxServicePostProcessor 应通过 AopProxyUtils 解包 target 后注入 QueryWrapperBuilder，
+     * MaxServicePostProcessor 应通过 AopProxyUtils 解包 target 后注入 QueryResolver，
      * 使代理后的 service 调用 list(query) 不抛 IllegalStateException。
      * <p>本测试用 {@link org.springframework.aop.framework.ProxyFactory} 在 BeanPostProcessor
      * 之前生成 CGLIB 代理（与 @Transactional 同样的 CGLIB 代理语义），无需引入 spring-tx。
      */
     @Test
-    void AOP代理的Service仍被正确注入queryBuilder() {
+    void AOP代理的Service仍被正确注入queryResolver() {
         contextRunner
                 .withUserConfiguration(ProxiedServiceConfiguration.class)
                 .run(context -> {
@@ -283,11 +283,11 @@ class MybatisMaxAutoConfigurationTest {
                     service.list(new TestQuery());
 
                     // 关键断言：注入应落到底层 target 实例本身（而非仅代理对象的字段）。
-                    // 直接对解包出的 target 调用 queryBuilder()，验证 unwrapTarget 注入命中真实实例。
+                    // 直接对解包出的 target 调用 queryResolver()，验证 unwrapTarget 注入命中真实实例。
                     Object target = org.springframework.aop.framework.AopProxyUtils.getSingletonTarget(bean);
                     assertThat(target).isInstanceOf(ProxiedUserService.class);
-                    assertThat(((ProxiedUserService) target).queryBuilder())
-                            .as("QueryWrapperBuilder 应注入到底层 target 实例")
+                    assertThat(((ProxiedUserService) target).queryResolver())
+                            .as("QueryResolver 应注入到底层 target 实例")
                             .isNotNull();
                 });
     }
@@ -297,13 +297,13 @@ class MybatisMaxAutoConfigurationTest {
      * 验证解包逻辑对非代理 bean 的兼容（getSingletonTarget 仅在代理时调用）。
      */
     @Test
-    void 非代理Service直接注入queryBuilder() {
+    void 非代理Service直接注入queryResolver() {
         contextRunner
                 .withUserConfiguration(PlainServiceConfiguration.class)
                 .run(context -> {
                     Object bean = context.getBean("plainUserService");
                     assertThat(org.springframework.aop.support.AopUtils.isAopProxy(bean)).isFalse();
-                    assertThat(((ProxiedUserService) bean).queryBuilder()).isNotNull();
+                    assertThat(((ProxiedUserService) bean).queryResolver()).isNotNull();
                 });
     }
 
@@ -412,15 +412,15 @@ class MybatisMaxAutoConfigurationTest {
     }
 
     /**
-     * 测试用 MaxServiceImpl 子类：list(query) 内部依赖注入的 queryWrapperBuilder。
-     * <p>覆写 list 直接走 queryBuilder().build(query) 以验证注入生效（不触达数据库）。
+     * 测试用 MaxServiceImpl 子类：list(query) 内部依赖注入的 queryResolver。
+     * <p>覆写 list 直接走 queryResolver().resolve(query) 以验证注入生效（不触达数据库）。
      */
     public static class ProxiedUserService
             extends com.dahaoshen.mybatismax.service.impl.MaxServiceImpl<TestUserMapper, TestUser> {
 
-        /** 显式调用 queryBuilder().build 验证注入是否落到 target（注入丢失时抛 IllegalStateException）。 */
+        /** 显式调用 queryResolver().build 验证注入是否落到 target（注入丢失时抛 IllegalStateException）。 */
         public void list(Object query) {
-            queryBuilder().build(query);
+            queryResolver().resolve(query);
         }
     }
 
