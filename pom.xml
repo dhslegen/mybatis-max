@@ -36,12 +36,12 @@
     </modules>
 
     <properties>
-        <revision>1.0.0-SNAPSHOT</revision>
+        <revision>1.0.0</revision>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>8</maven.compiler.release>
 
         <mybatis-plus.version>3.5.12</mybatis-plus.version>
-        <max-lock.version>1.0.0-SNAPSHOT</max-lock.version>
+        <max-lock.version>1.0.0</max-lock.version>
         <spring-framework.version>5.3.39</spring-framework.version>
         <spring-boot2.version>2.7.18</spring-boot2.version>
         <spring-boot3.version>3.4.6</spring-boot3.version>
