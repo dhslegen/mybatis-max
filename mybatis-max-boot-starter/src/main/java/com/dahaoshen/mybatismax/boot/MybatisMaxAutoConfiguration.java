@@ -72,8 +72,8 @@ public class MybatisMaxAutoConfiguration {
     /**
      * 解析数据库类型：auto 时自动检测，否则按配置值映射。
      */
-    private DbType resolveDbType(MybatisMaxProperties properties,
-                                 ObjectProvider<DataSource> dataSourceProvider) {
+    private static DbType resolveDbType(MybatisMaxProperties properties,
+                                        ObjectProvider<DataSource> dataSourceProvider) {
         String configuredType = properties.getDbType();
         if ("auto".equalsIgnoreCase(configuredType)) {
             DataSource dataSource = dataSourceProvider.getIfAvailable();
@@ -85,7 +85,7 @@ public class MybatisMaxAutoConfiguration {
     /**
      * 将字符串配置值映射为 DbType 枚举。未知值回退为 MYSQL 并告警。
      */
-    private DbType parseDbType(String value) {
+    private static DbType parseDbType(String value) {
         if (value == null) {
             return DbType.MYSQL;
         }
@@ -109,27 +109,39 @@ public class MybatisMaxAutoConfiguration {
     // -------------------------------------------------------------------------
 
     /**
-     * 装配 MybatisPlusInterceptor 分页插件。
+     * 分页插件装配。
      * <p>
-     * 仅当 {@code mybatis-max.pagination-enabled=true}（默认）且
-     * {@code PaginationInnerInterceptor} 类在 classpath 时装配。
-     *
-     * @param properties mybatis-max 配置属性
-     * @param dataSourceProvider DataSource 提供者
-     * @return MybatisPlusInterceptor 实例
+     * 用<b>类级</b> {@code @ConditionalOnClass(PaginationInnerInterceptor.class)} 而非方法级：
+     * Spring 在配置解析期以 ASM 读取条件、整体跳过本嵌套类，不会反射读取其 {@code @Bean} 方法注解。
+     * 否则当 {@code mybatis-plus-jsqlparser}（分页可选依赖）缺失时，Boot 2 / Java 8 反射解析方法上的
+     * {@code @ConditionalOnClass(缺失类)} 会抛 {@link ArrayStoreException} 致启动失败
+     * （Java 17 可优雅跳过，故仅 Boot 2/Java 8 受影响）。
      */
-    @Bean
-    @ConditionalOnMissingBean(MybatisPlusInterceptor.class)
-    @ConditionalOnProperty(prefix = "mybatis-max", name = "pagination-enabled", havingValue = "true", matchIfMissing = true)
+    @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(PaginationInnerInterceptor.class)
-    public MybatisPlusInterceptor mybatisPlusInterceptor(MybatisMaxProperties properties,
-                                                         ObjectProvider<DataSource> dataSourceProvider) {
-        DbType dbType = resolveDbType(properties, dataSourceProvider);
-        MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
-        PaginationInnerInterceptor paginationInterceptor = new PaginationInnerInterceptor(dbType);
-        interceptor.addInnerInterceptor(paginationInterceptor);
-        log.info("mybatis-max: 装配分页插件，DbType={}", dbType);
-        return interceptor;
+    static class PaginationConfiguration {
+
+        /**
+         * 装配 MybatisPlusInterceptor 分页插件。
+         * <p>
+         * 仅当 {@code mybatis-max.pagination-enabled=true}（默认）时装配。
+         *
+         * @param properties         mybatis-max 配置属性
+         * @param dataSourceProvider DataSource 提供者
+         * @return MybatisPlusInterceptor 实例
+         */
+        @Bean
+        @ConditionalOnMissingBean(MybatisPlusInterceptor.class)
+        @ConditionalOnProperty(prefix = "mybatis-max", name = "pagination-enabled", havingValue = "true", matchIfMissing = true)
+        public MybatisPlusInterceptor mybatisPlusInterceptor(MybatisMaxProperties properties,
+                                                             ObjectProvider<DataSource> dataSourceProvider) {
+            DbType dbType = resolveDbType(properties, dataSourceProvider);
+            MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
+            PaginationInnerInterceptor paginationInterceptor = new PaginationInnerInterceptor(dbType);
+            interceptor.addInnerInterceptor(paginationInterceptor);
+            log.info("mybatis-max: 装配分页插件，DbType={}", dbType);
+            return interceptor;
+        }
     }
 
     // -------------------------------------------------------------------------

@@ -105,6 +105,25 @@ class MybatisMaxAutoConfigurationTest {
                 });
     }
 
+    /**
+     * 回归：分页可选依赖（PaginationInnerInterceptor）缺失时，上下文应正常加载、不装配拦截器，
+     * 且不抛异常。分页 @Bean 已收敛到类级 @ConditionalOnClass 的嵌套配置，Spring 解析期以 ASM 整体跳过；
+     * 否则 Boot 2/Java 8 反射读方法级 @ConditionalOnClass(缺失类) 会抛 ArrayStoreException 致启动失败。
+     */
+    @Test
+    void 分页依赖缺失时上下文正常加载且不装配拦截器() {
+        contextRunner
+                .withClassLoader(new org.springframework.boot.test.context.FilteredClassLoader(
+                        com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor.class))
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(
+                            com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor.class);
+                    // 其余装配不受影响
+                    assertThat(context).hasSingleBean(QueryWrapperBuilder.class);
+                });
+    }
+
     // -------------------------------------------------------------------------
     // 测试 3：auto-fill.enable 开关
     // -------------------------------------------------------------------------
