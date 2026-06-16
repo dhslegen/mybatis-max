@@ -9,7 +9,7 @@
     </parent>
     <artifactId>mybatis-max-core</artifactId>
     <name>mybatis-max-core</name>
-    <description>mybatis-max 核心模块：QueryWrapperBuilder、ConditionStrategy/DatabaseDialect 双 SPI、DbType 探测、TypeHandler</description>
+    <description>mybatis-max 核心模块：QueryResolver、ConditionStrategy/DatabaseDialect 双 SPI、DbType 探测、TypeHandler</description>
 
     <dependencies>
         <!-- 注解模块 -->

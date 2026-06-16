@@ -50,6 +50,12 @@ MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
 
 Spring Boot 2.x 将 starter 换为 `mybatis-max-boot-starter`。
 
+> ⚠️ **2.0.0 不兼容变更（从 1.x 升级必读）**：核心类 `QueryWrapperBuilder` 更名为 `QueryResolver`，
+> 业务方法 `build(query)` 更名为 `resolve(query)`，`IMaxService.queryBuilder()` 更名为 `queryResolver()`，
+> 自动装配的 Bean 名由 `queryWrapperBuilder` 改为 `queryResolver`。
+> 改名原因：旧名与「Builder 模式」语义冲突——它实际是把声明式 Query 对象**解析**为 `QueryWrapper` 的解析器，而非 Builder。
+> 内部构建器（`QueryResolver.builder()…build()`）保持不变。升级只需按上述映射改名即可，行为完全一致。
+
 > **幂等功能开箱即用**：自 1.1.0 起，分布式锁 max-lock 及其 Redis 实现 redisson 已作为非可选传递依赖随 starter 引入，**无需再额外声明 max-lock / redisson 依赖，也无需自己注册 `RedissonClient` Bean**。
 > 是否启用 Redis 分布式锁由 max-lock **按配置自动探测**决策（约定优于配置）：
 > - 配置了 `max.lock.redis.*`（或 `spring.data.redis.*`）且能连通 → 启用 Redis 分布式锁；
