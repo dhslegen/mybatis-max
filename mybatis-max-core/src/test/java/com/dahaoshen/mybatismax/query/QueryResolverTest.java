@@ -3,6 +3,7 @@ package com.dahaoshen.mybatismax.query;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.dahaoshen.mybatismax.annotation.AnyColumns;
 import com.dahaoshen.mybatismax.annotation.Direction;
 import com.dahaoshen.mybatismax.annotation.Priority;
 import lombok.Data;
@@ -12,6 +13,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class QueryResolverTest {
 
@@ -39,6 +41,61 @@ class QueryResolverTest {
         private String userType;
         /** 无 @TableField，但带 Like 后缀——推导列不触发 LIKE 策略，走 eq：name_like = ? */
         private String nameLike;
+    }
+
+    /**
+     * @AnyColumns 一值多列查询对象（语义验证用）。
+     */
+    @Data
+    static class AnyColumnsQuery {
+        /** 关键词命中 name/phone/email 任一列，Like 策略逐列生效 */
+        @AnyColumns({"name", "phone", "email"})
+        private String keywordAnyLike;
+
+        /** 裸名（无策略后缀）→ 每列 eq */
+        @AnyColumns({"status", "sub_status"})
+        private String state;
+
+        /** 集合值 → 每列 IN */
+        @AnyColumns({"id", "parent_id"})
+        private List<Long> anyIds;
+
+        /** 单列退化：语义等价普通条件 */
+        @AnyColumns({"name"})
+        private String soloLike;
+
+        /** 普通 AND 字段，验证与 Any 组共存 */
+        @TableField("age")
+        private Integer ageStart;
+    }
+
+    /** fail-fast：@AnyColumns 与 @TableField 同字段 */
+    @Data
+    static class ConflictQuery {
+        @AnyColumns({"name"})
+        @TableField("name")
+        private String nameLike;
+    }
+
+    /** fail-fast：@AnyColumns + Direction 排序字段 */
+    @Data
+    static class DirectionAnyQuery {
+        @AnyColumns({"create_time", "update_time"})
+        private Direction timeOrder;
+    }
+
+    /** fail-fast：@AnyColumns + 否定策略字段（Not 后缀） */
+    @Data
+    static class NegationAnyQuery {
+        @AnyColumns({"status", "type"})
+        private String statusNot;
+    }
+
+    /** fail-fast：@AnyColumns 空列数组 */
+    @Data
+    static class EmptyColumnsQuery {
+        @AnyColumns({})
+        private String keyword;
     }
 
     private QueryResolver resolver() {
@@ -173,5 +230,101 @@ class QueryResolverTest {
         // eq 条件：SQL 应含 "="（等于号），且不含 "LIKE " 操作符（注意大写比对时 name_LIKE 含 LIKE 子串，故检测 "LIKE %" 通配符格式）
         assertThat(sql.toUpperCase()).doesNotContain("LIKE '%");
         assertThat(sql.toUpperCase()).doesNotContain("LIKE '");
+    }
+
+    // -----------------------------------------------------------------------
+    // @AnyColumns 一值多列 OR（3.0.0）
+    // -----------------------------------------------------------------------
+
+    @Test
+    void anyColumns_Like策略_生成括号OR组() {
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setKeywordAnyLike("kw");
+        QueryWrapper<Object> w = resolver().resolve(q);
+        String sql = w.getCustomSqlSegment().toUpperCase();
+        // 3 列 → LIKE OR LIKE OR LIKE
+        assertThat(sql).containsSubsequence("LIKE", "OR", "LIKE", "OR", "LIKE");
+    }
+
+    @Test
+    void anyColumns_裸名字段_每列生成eq() {
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setState("ACTIVE");
+        QueryWrapper<Object> w = resolver().resolve(q);
+        assertThat(w.getCustomSqlSegment().toUpperCase())
+                .containsSubsequence("=", "OR", "=");
+    }
+
+    @Test
+    void anyColumns_集合值_每列生成IN() {
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setAnyIds(Arrays.asList(1L, 2L));
+        QueryWrapper<Object> w = resolver().resolve(q);
+        assertThat(w.getCustomSqlSegment().toUpperCase())
+                .containsSubsequence("IN", "OR", "IN");
+    }
+
+    @Test
+    void anyColumns_单列退化_无OR() {
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setSoloLike("x");
+        QueryWrapper<Object> w = resolver().resolve(q);
+        String sql = w.getCustomSqlSegment().toUpperCase();
+        assertThat(sql).contains("LIKE");
+        assertThat(sql).doesNotContain("OR");
+    }
+
+    @Test
+    void anyColumns_值为null或blank_整组不生成() {
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        assertThat(resolver().resolve(q).getCustomSqlSegment()).isEmpty();
+        q.setKeywordAnyLike("   ");
+        assertThat(resolver().resolve(q).getCustomSqlSegment()).isEmpty();
+    }
+
+    @Test
+    void anyColumns_与普通字段共存_组外AND连接() {
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setKeywordAnyLike("kw");
+        q.setAgeStart(18);
+        QueryWrapper<Object> w = resolver().resolve(q);
+        String sql = w.getCustomSqlSegment().toUpperCase();
+        assertThat(sql).contains("AND").contains(">=").contains("OR");
+    }
+
+    @Test
+    void anyColumns_与TableField同字段_解析报错() {
+        ConflictQuery q = new ConflictQuery();
+        q.setNameLike("x");
+        assertThatThrownBy(() -> resolver().resolve(q))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("@AnyColumns");
+    }
+
+    @Test
+    void anyColumns_Direction字段_解析报错() {
+        DirectionAnyQuery q = new DirectionAnyQuery();
+        q.setTimeOrder(Direction.ASC);
+        assertThatThrownBy(() -> resolver().resolve(q))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Direction");
+    }
+
+    @Test
+    void anyColumns_否定策略字段_解析报错() {
+        NegationAnyQuery q = new NegationAnyQuery();
+        q.setStatusNot("x");
+        assertThatThrownBy(() -> resolver().resolve(q))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("否定");
+    }
+
+    @Test
+    void anyColumns_空列数组_解析报错() {
+        EmptyColumnsQuery q = new EmptyColumnsQuery();
+        q.setKeyword("x");
+        assertThatThrownBy(() -> resolver().resolve(q))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("至少");
     }
 }

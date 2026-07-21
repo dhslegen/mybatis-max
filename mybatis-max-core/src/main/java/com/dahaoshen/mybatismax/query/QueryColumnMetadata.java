@@ -1,6 +1,7 @@
 package com.dahaoshen.mybatismax.query;
 
 import com.baomidou.mybatisplus.annotation.TableField;
+import com.dahaoshen.mybatismax.annotation.AnyColumns;
 import com.dahaoshen.mybatismax.annotation.Direction;
 import com.dahaoshen.mybatismax.support.StringKit;
 import org.slf4j.Logger;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * 某 Query 类的列元数据（值对象）+ 进程级静态缓存工厂。
@@ -37,6 +39,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * </ul>
  *
  * <p>注意：带命名约定后缀（nameLike / ageStart 等）的字段若想触发策略，仍须显式标注 @TableField。
+ *
+ * <p>@AnyColumns 字段：解析为「一值多列 OR 组」，列数组缓存于独立映射，
+ * 非法组合（与 @TableField 共存 / Direction 类型 / 否定策略命名 / 空列数组）解析期抛异常。
  *
  * @author zhaowenhao
  * @see StringKit#camelToUnderscore(String)
@@ -74,6 +79,19 @@ public final class QueryColumnMetadata {
     private final PropertyDescriptor[] descriptors;
 
     /**
+     * @AnyColumns 字段名 → 列名数组映射（一值多列 OR 组）
+     */
+    private final Map<String, String[]> anyColumnsMap;
+
+    /**
+     * 否定策略命名检测：属性名以 not / notLike / notMatches / notMatch 开头或结尾（CASE_INSENSITIVE）。
+     * 与 NotStrategy / NotLikeStrategy / NOT_COLLECTION_PATTERN 的首尾匹配语义对齐。
+     */
+    private static final Pattern NEGATION_PATTERN = Pattern.compile(
+            "(.+(not)(like|matches|match)?)|((not)(like|matches|match)?.+)",
+            Pattern.CASE_INSENSITIVE);
+
+    /**
      * 获取或创建类的列元数据（带缓存）。
      * camelToUnderscore=true 和 false 分别使用独立缓存，互不污染。
      *
@@ -102,6 +120,7 @@ public final class QueryColumnMetadata {
     private QueryColumnMetadata(Class<?> clazz, boolean camelToUnderscore) {
         Map<String, String> map = new HashMap<>();
         Set<String> derived = new HashSet<>();
+        Map<String, String[]> anyMap = new HashMap<>();
 
         // 通过 java.beans 获取所有 PropertyDescriptor
         PropertyDescriptor[] allPds;
@@ -120,7 +139,13 @@ public final class QueryColumnMetadata {
             if (field == null) {
                 continue;
             }
-            if (field.isAnnotationPresent(TableField.class)) {
+            AnyColumns anyColumns = field.getAnnotation(AnyColumns.class);
+            if (anyColumns != null) {
+                // @AnyColumns → 一值多列 OR 组，fail-fast 校验非法组合
+                validateAnyColumns(clazz, field, anyColumns);
+                anyMap.put(fieldName, anyColumns.value());
+                pdList.add(pd);
+            } else if (field.isAnnotationPresent(TableField.class)) {
                 // 有 @TableField → 使用注解指定的列名，走完整策略逻辑
                 String column = field.getAnnotation(TableField.class).value();
                 map.put(fieldName, column);
@@ -148,6 +173,7 @@ public final class QueryColumnMetadata {
         this.nameToColumnMap = map;
         this.derivedColumnNames = derived;
         this.descriptors = pdList.toArray(EMPTY_PD_ARRAY);
+        this.anyColumnsMap = anyMap;
     }
 
     /**
@@ -179,6 +205,40 @@ public final class QueryColumnMetadata {
      */
     public PropertyDescriptor[] getPropertyDescriptors() {
         return Arrays.copyOf(descriptors, descriptors.length);
+    }
+
+    /**
+     * 获取 @AnyColumns 字段的列名数组；非 @AnyColumns 字段返回 null。
+     *
+     * @param pd PropertyDescriptor
+     * @return 列名数组副本，或 null
+     */
+    public String[] getAnyColumns(PropertyDescriptor pd) {
+        String[] cols = anyColumnsMap.get(pd.getName());
+        return (cols != null) ? Arrays.copyOf(cols, cols.length) : null;
+    }
+
+    /**
+     * @AnyColumns 非法组合 fail-fast 校验（元数据解析期，即该 Query 类首次使用时）。
+     */
+    private static void validateAnyColumns(Class<?> clazz, Field field, AnyColumns anyColumns) {
+        String location = clazz.getSimpleName() + "." + field.getName();
+        if (field.isAnnotationPresent(TableField.class)) {
+            throw new IllegalStateException(
+                    "@AnyColumns 与 @TableField 不可同时标注（列来源二义）：" + location);
+        }
+        if (Direction.class.isAssignableFrom(field.getType())) {
+            throw new IllegalStateException(
+                    "@AnyColumns 不支持 Direction 排序字段（多列排序无意义）：" + location);
+        }
+        if (NEGATION_PATTERN.matcher(field.getName()).matches()) {
+            throw new IllegalStateException(
+                    "@AnyColumns 不支持否定策略字段（「任一列不满足」几乎恒真，属逻辑陷阱；"
+                            + "需要「所有列都不满足」请使用多个普通 Not 字段，天然 AND）：" + location);
+        }
+        if (anyColumns.value().length == 0) {
+            throw new IllegalStateException("@AnyColumns 至少声明 1 列：" + location);
+        }
     }
 
     /**

@@ -261,9 +261,13 @@ public final class QueryResolver {
             String propertyName = pd.getName();
             Object propertyValue = readProperty(query, pd);
             boolean isDerived = cached.isDerived(pd);
+            String[] anyColumns = cached.getAnyColumns(pd);
 
-            // Direction 类型 → 排序，延迟处理（推导列不含 Direction，此处为有 @TableField 字段）
-            if (propertyValue instanceof Direction) {
+            if (anyColumns != null) {
+                // @AnyColumns → 一值多列 OR 组（null/blank 整组跳过）
+                applyAnyColumns(queryWrapper, anyColumns, propertyName, propertyValue, dbType);
+            } else if (propertyValue instanceof Direction) {
+                // Direction 类型 → 排序，延迟处理（推导列不含 Direction，此处为有 @TableField 字段）
                 Direction direction = (Direction) propertyValue;
                 int priority = getPriority(clazz, pd);
                 orderSpecs.add(new OrderSpec(column, direction, priority));
@@ -300,6 +304,34 @@ public final class QueryResolver {
                 queryWrapper.orderByDesc(oc.getColumn());
             }
         }
+    }
+
+    /**
+     * 一值多列 OR 组：{@code (cond(col1) OR cond(col2) OR ...)}，经 and 嵌套包裹，
+     * 与其他条件 AND 连接，绝不产生顶层 OR。
+     * <p>值为 null/blank 时整组不生成；集合值每列生成 IN；标量按属性名后缀策略逐列应用。
+     */
+    private <T> void applyAnyColumns(QueryWrapper<T> queryWrapper, String[] columns,
+                                     String propertyName, Object value, DbType dbType) {
+        if (value == null) {
+            return;
+        }
+        final boolean isCollection = value instanceof Collection;
+        if (!isCollection && !StringKit.isNotBlank(value.toString())) {
+            return;
+        }
+        queryWrapper.and(w -> {
+            for (int i = 0; i < columns.length; i++) {
+                if (i > 0) {
+                    w.or();
+                }
+                if (isCollection) {
+                    w.in(columns[i], (Collection<?>) value);
+                } else {
+                    applyStrategy(w, columns[i], propertyName, value, dbType);
+                }
+            }
+        });
     }
 
     private <T> void applyCollection(QueryWrapper<T> queryWrapper, String column,
