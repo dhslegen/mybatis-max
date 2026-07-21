@@ -1,5 +1,6 @@
 package com.dahaoshen.mybatismax.service;
 
+import com.dahaoshen.mybatismax.annotation.AnyColumns;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -74,6 +75,9 @@ class MaxServiceIT {
         @TableField("name")
         private String name;
 
+        @TableField("nickname")
+        private String nickname;
+
         @TableField("age")
         private Integer age;
     }
@@ -90,6 +94,10 @@ class MaxServiceIT {
     static class UserQuery {
         @TableField("name")
         private String nameLike;
+
+        /** 关键词命中 name/nickname 任一列（@AnyColumns 一值多列 OR） */
+        @AnyColumns({"name", "nickname"})
+        private String keywordAnyLike;
     }
 
     interface UserMapper extends BaseMapper<User> {
@@ -126,6 +134,7 @@ class MaxServiceIT {
             stmt.execute("CREATE TABLE IF NOT EXISTS t_user (" +
                     "id BIGINT AUTO_INCREMENT PRIMARY KEY, " +
                     "name VARCHAR(100), " +
+                    "nickname VARCHAR(100), " +
                     "age INT)");
         }
 
@@ -246,6 +255,30 @@ class MaxServiceIT {
         assertThat(count).isEqualTo(2L);
         assertThat(result).extracting(User::getName)
                 .containsExactlyInAnyOrder("QueryTest_Alice", "QueryTest_Bob");
+    }
+
+    // ==================== 测试断言 (a2)：@AnyColumns 一值多列 OR 端到端 ====================
+
+    @Test
+    void anyColumns_关键词命中任一列_端到端() {
+        userService.save(User.builder().name("AnyTest_Tom").nickname("cat").age(1).build());
+        userService.save(User.builder().name("AnyTest_Jerry").nickname("AnyKw_mouse").age(2).build());
+        userService.save(User.builder().name("AnyTest_AnyKw_Spike").nickname("dog").age(3).build());
+
+        // name 命中 Spike、nickname 命中 Jerry；Tom 两列都不含 AnyKw
+        UserQuery query = UserQuery.builder().keywordAnyLike("AnyKw").build();
+        List<User> result = userService.list(query);
+        assertThat(result).extracting(User::getName)
+                .containsExactlyInAnyOrder("AnyTest_Jerry", "AnyTest_AnyKw_Spike");
+
+        // Any 组与普通字段 AND 共存：nameLike 收窄后仅 Spike 命中
+        UserQuery combined = UserQuery.builder()
+                .nameLike("AnyTest_AnyKw_")
+                .keywordAnyLike("AnyKw")
+                .build();
+        assertThat(userService.list(combined))
+                .extracting(User::getName)
+                .containsExactly("AnyTest_AnyKw_Spike");
     }
 
     // ==================== 测试断言 (b)：saveIdempotency 幂等检查 ====================
