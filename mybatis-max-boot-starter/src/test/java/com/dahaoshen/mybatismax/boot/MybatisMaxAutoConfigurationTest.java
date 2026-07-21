@@ -420,6 +420,7 @@ class MybatisMaxAutoConfigurationTest {
             extends com.dahaoshen.mybatismax.service.impl.MaxServiceImpl<TestUserMapper, TestUser> {
 
         /** 显式调用 queryResolver().build 验证注入是否落到 target（注入丢失时抛 IllegalStateException）。 */
+        @Override
         public List<TestUser> list(Object query) {
             queryResolver().resolve(query);
             return null;

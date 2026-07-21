@@ -214,7 +214,8 @@ public interface IMaxService<T> extends IService<T> {
      * @throws com.dahaoshen.mybatismax.exception.IdempotencyException 唯一性检查失败
      * @throws IllegalStateException                                    未注入 DistributedLock 时
      */
-    boolean saveIdempotency(T entity, @SuppressWarnings("unchecked") IdempotencyRule<T>... rules);
+    @SuppressWarnings("unchecked")
+    boolean saveIdempotency(T entity, IdempotencyRule<T>... rules);
 
     /**
      * 幂等批量保存：在分布式锁内执行唯一性检查，通过后再执行 {@code super.saveBatch(entities)}。
@@ -225,7 +226,8 @@ public interface IMaxService<T> extends IService<T> {
      * @throws com.dahaoshen.mybatismax.exception.IdempotencyException 唯一性检查失败
      * @throws IllegalStateException                                    未注入 DistributedLock 时
      */
-    boolean saveBatchIdempotency(Collection<T> entities, @SuppressWarnings("unchecked") IdempotencyRule<T>... rules);
+    @SuppressWarnings("unchecked")
+    boolean saveBatchIdempotency(Collection<T> entities, IdempotencyRule<T>... rules);
 
     /**
      * 幂等按 ID 更新：在分布式锁内执行唯一性检查，通过后再执行 {@code super.updateById(entity)}。
@@ -236,7 +238,8 @@ public interface IMaxService<T> extends IService<T> {
      * @throws com.dahaoshen.mybatismax.exception.IdempotencyException 唯一性检查失败
      * @throws IllegalStateException                                    未注入 DistributedLock 时
      */
-    boolean updateByIdIdempotency(T entity, @SuppressWarnings("unchecked") IdempotencyRule<T>... rules);
+    @SuppressWarnings("unchecked")
+    boolean updateByIdIdempotency(T entity, IdempotencyRule<T>... rules);
 
     /**
      * 幂等批量按 ID 更新：在分布式锁内执行唯一性检查，通过后再执行 {@code super.updateBatchById(entities)}。
@@ -247,7 +250,8 @@ public interface IMaxService<T> extends IService<T> {
      * @throws com.dahaoshen.mybatismax.exception.IdempotencyException 唯一性检查失败
      * @throws IllegalStateException                                    未注入 DistributedLock 时
      */
-    boolean updateBatchByIdIdempotency(Collection<T> entities, @SuppressWarnings("unchecked") IdempotencyRule<T>... rules);
+    @SuppressWarnings("unchecked")
+    boolean updateBatchByIdIdempotency(Collection<T> entities, IdempotencyRule<T>... rules);
 
     /**
      * 幂等保存或更新：在分布式锁内执行唯一性检查，通过后再执行 {@code super.saveOrUpdate(entity)}。
@@ -258,7 +262,8 @@ public interface IMaxService<T> extends IService<T> {
      * @throws com.dahaoshen.mybatismax.exception.IdempotencyException 唯一性检查失败
      * @throws IllegalStateException                                    未注入 DistributedLock 时
      */
-    boolean saveOrUpdateIdempotency(T entity, @SuppressWarnings("unchecked") IdempotencyRule<T>... rules);
+    @SuppressWarnings("unchecked")
+    boolean saveOrUpdateIdempotency(T entity, IdempotencyRule<T>... rules);
 
     /**
      * 幂等批量保存或更新：在分布式锁内执行唯一性检查，通过后再执行 {@code super.saveOrUpdateBatch(entities)}。
@@ -269,5 +274,6 @@ public interface IMaxService<T> extends IService<T> {
      * @throws com.dahaoshen.mybatismax.exception.IdempotencyException 唯一性检查失败
      * @throws IllegalStateException                                    未注入 DistributedLock 时
      */
-    boolean saveOrUpdateBatchIdempotency(Collection<T> entities, @SuppressWarnings("unchecked") IdempotencyRule<T>... rules);
+    @SuppressWarnings("unchecked")
+    boolean saveOrUpdateBatchIdempotency(Collection<T> entities, IdempotencyRule<T>... rules);
 }
