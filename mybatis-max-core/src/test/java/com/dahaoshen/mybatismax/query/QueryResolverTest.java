@@ -64,6 +64,10 @@ class QueryResolverTest {
         @AnyColumns({"name"})
         private String soloLike;
 
+        /** 单列集合退化：语义等价普通 IN 条件（Minor 覆盖补充） */
+        @AnyColumns({"id"})
+        private List<Long> soloIds;
+
         /** 普通 AND 字段，验证与 Any 组共存 */
         @TableField("age")
         private Integer ageStart;
@@ -106,6 +110,15 @@ class QueryResolverTest {
         QuerySettings s = new QuerySettings();
         s.setCamelToUnderscore(false);
         return QueryResolver.builder().dbType(DbType.MYSQL).settings(s).build();
+    }
+
+    /**
+     * 将 MyBatis-Plus {@code getCustomSqlSegment()} 输出中的占位符
+     * （形如 {@code #{ew.paramNameValuePairs.MPGENVALn}}）归一化为 {@code ?}，
+     * 便于对生成的 SQL 结构做精确断言（而非依赖易受列名巧合影响的独立子串包含判断）。
+     */
+    private static String normalizePlaceholders(String sql) {
+        return sql.replaceAll("#\\{ew\\.paramNameValuePairs\\.MPGENVAL\\d+\\}", "?");
     }
 
     @Test
@@ -266,12 +279,29 @@ class QueryResolverTest {
 
     @Test
     void anyColumns_单列退化_无OR() {
+        // 单列（标量）退化：@AnyColumns({"name"}) 只有一列，语义应等价普通 LIKE 条件，
+        // 不应产生任何 OR 连接符。实测原始输出为 "WHERE ((name LIKE #{...MPGENVAL1}))"——
+        // 归一化占位符后做结构断言：单列组只有一个 "(name LIKE ?)" 分组，且全串不含独立的
+        // " OR " token（用空格包裹的 " OR " 而非裸子串 "OR"，避免列名/关键字巧合命中，
+        // 例如列名含 SOLO_LIKE、KEYWORD 等本身就含 "OR"/"LIKE" 子串导致误判为通过）。
         AnyColumnsQuery q = new AnyColumnsQuery();
         q.setSoloLike("x");
         QueryWrapper<Object> w = resolver().resolve(q);
-        String sql = w.getCustomSqlSegment().toUpperCase();
-        assertThat(sql).contains("LIKE");
-        assertThat(sql).doesNotContain("OR");
+        String sql = normalizePlaceholders(w.getCustomSqlSegment());
+        assertThat(sql).contains("(name LIKE ?)");
+        assertThat(sql.toUpperCase()).doesNotContain(" OR ");
+    }
+
+    @Test
+    void anyColumns_单列集合退化_生成IN无OR() {
+        // Minor 覆盖补充：@AnyColumns({"id"}) 标注在 List<Long> 字段上时的单列集合退化场景，
+        // 之前未覆盖。语义应等价普通单列 IN 条件，不产生 OR。
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setSoloIds(Arrays.asList(1L, 2L));
+        QueryWrapper<Object> w = resolver().resolve(q);
+        String sql = normalizePlaceholders(w.getCustomSqlSegment());
+        assertThat(sql).contains("(id IN (?,?))");
+        assertThat(sql.toUpperCase()).doesNotContain(" OR ");
     }
 
     @Test
@@ -284,12 +314,28 @@ class QueryResolverTest {
 
     @Test
     void anyColumns_与普通字段共存_组外AND连接() {
+        // 不变量：Any 组绝不能产生「顶层 OR」——即 OR 只能出现在 Any 组自己的括号内部，
+        // 与组外的普通字段永远是 AND 关系。
+        //
+        // 归一化占位符后，实测原始输出为：
+        //   "WHERE (age >= ? AND (name LIKE ? OR phone LIKE ? OR email LIKE ?))"
+        //
+        // 仅断言三个独立子串 "AND"/">="/"OR" 存在，无法区分正确实现与「把 OR 组直接铺在
+        // 顶层」的错误实现——例如某错误实现可能生成：
+        //   "age >= ? AND name LIKE ? OR phone LIKE ? OR email LIKE ?"
+        // 按 SQL 运算符优先级，这等价于 "(age >= ? AND name LIKE ?) OR phone LIKE ? OR email LIKE ?"，
+        // 是真正的顶层 OR、会击穿 AND 边界，但同样包含 "AND"/">="/"OR" 三个子串，会被旧断言误判为通过。
+        //
+        // 加固：断言必须命中 "AND (name LIKE ? OR phone LIKE ? OR email LIKE ?)" 这一连续的
+        // 「AND 紧跟左括号，OR 组被括号完整包裹」结构。错误实现因为 OR 组前没有左括号，
+        // 不会产生 "AND (" 这一子串，从而被本断言杀死。
         AnyColumnsQuery q = new AnyColumnsQuery();
         q.setKeywordAnyLike("kw");
         q.setAgeStart(18);
         QueryWrapper<Object> w = resolver().resolve(q);
-        String sql = w.getCustomSqlSegment().toUpperCase();
-        assertThat(sql).contains("AND").contains(">=").contains("OR");
+        String sql = normalizePlaceholders(w.getCustomSqlSegment());
+        assertThat(sql).contains(">=");
+        assertThat(sql).contains("AND (name LIKE ? OR phone LIKE ? OR email LIKE ?)");
     }
 
     @Test
