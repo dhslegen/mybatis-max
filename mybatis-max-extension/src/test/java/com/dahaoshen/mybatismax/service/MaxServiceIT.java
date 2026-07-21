@@ -1,6 +1,5 @@
 package com.dahaoshen.mybatismax.service;
 
-import com.dahaoshen.mybatismax.annotation.AnyColumns;
 import com.baomidou.mybatisplus.annotation.DbType;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
@@ -13,6 +12,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.toolkit.GlobalConfigUtils;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.dahaoshen.maxlock.local.LocalJvmDistributedLock;
+import com.dahaoshen.mybatismax.annotation.AnyColumns;
 import com.dahaoshen.mybatismax.exception.IdempotencyException;
 import com.dahaoshen.mybatismax.idempotency.IdempotencyRule;
 import com.dahaoshen.mybatismax.query.QueryResolver;

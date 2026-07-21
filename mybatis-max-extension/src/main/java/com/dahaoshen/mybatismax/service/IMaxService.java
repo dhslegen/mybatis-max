@@ -48,6 +48,10 @@ import java.util.stream.Collectors;
  * // 其余条件仍走 Query 声明式，仅 OR 部分手写
  * List<User> users = list(getWrapper(query)
  *         .and(w -> w.ge("age", 18).or().eq("gender", "F")));
+ *
+ * // 或切换 lambda 保持类型安全
+ * List<User> users = list(getWrapper(query).lambda()
+ *         .and(w -> w.ge(User::getAge, 18).or().eq(User::getGender, "F")));
  * }</pre>
  * <b>安全须知</b>：追加的 OR 必须包在 {@code .and(w -> ...)} 嵌套括号内，
  * 顶层裸 {@code .or()} 会击穿其他过滤条件（典型事故：击穿租户隔离）。
