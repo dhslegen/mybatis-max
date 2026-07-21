@@ -71,6 +71,10 @@ class QueryResolverTest {
         /** 普通 AND 字段，验证与 Any 组共存 */
         @TableField("age")
         private Integer ageStart;
+
+        /** 声明列的驼峰形式与属性名相同（code_prefix ↔ codePrefix）——策略仍须统一应用，不得退化 eq */
+        @AnyColumns({"code_prefix", "name"})
+        private String codePrefix;
     }
 
     /** fail-fast：@AnyColumns 与 @TableField 同字段 */
@@ -336,6 +340,23 @@ class QueryResolverTest {
         String sql = normalizePlaceholders(w.getCustomSqlSegment());
         assertThat(sql).contains(">=");
         assertThat(sql).contains("AND (name LIKE ? OR phone LIKE ? OR email LIKE ?)");
+    }
+
+    @Test
+    void anyColumns_列驼峰同名属性_策略仍统一应用() {
+        // Finding 1 回归：@AnyColumns({"code_prefix", "name"}) 标注在 codePrefix 字段上，
+        // 声明列 code_prefix 的驼峰形式恰好与属性名 codePrefix 相同。applyStrategy 内部的
+        // 单列消歧守卫（属性名与列名驼峰相同则不应用策略，直接 eq）本意用于单列场景，
+        // 但被 Any 组逐列调用后会让 code_prefix 这一列静默退化为 eq，而 name 列仍走 Prefix
+        // 策略（likeRight），产生 "(code_prefix = ? OR name LIKE ?)" 的语义分裂。
+        // 修复后：策略只按属性名解析一次，对组内所有列统一应用，不再受驼峰消歧守卫影响。
+        AnyColumnsQuery q = new AnyColumnsQuery();
+        q.setCodePrefix("abc");
+        QueryWrapper<Object> w = resolver().resolve(q);
+        String sql = normalizePlaceholders(w.getCustomSqlSegment());
+        assertThat(sql.toUpperCase()).contains("CODE_PREFIX LIKE");
+        assertThat(sql.toUpperCase()).contains("NAME LIKE");
+        assertThat(sql).doesNotContain("code_prefix =");
     }
 
     @Test

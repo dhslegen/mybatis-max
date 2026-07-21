@@ -293,7 +293,9 @@ public final class QueryResolver {
     /**
      * 一值多列 OR 组：{@code (cond(col1) OR cond(col2) OR ...)}，经 and 嵌套包裹，
      * 与其他条件 AND 连接，绝不产生顶层 OR。
-     * <p>值为 null/blank 时整组不生成；集合值每列生成 IN；标量按属性名后缀策略逐列应用。
+     * <p>值为 null/blank 时整组不生成；集合值每列生成 IN；标量按属性名解析策略后，
+     * 对组内所有列统一应用同一策略、同一值——即使某声明列的驼峰形式恰好与属性名相同，
+     * 也不会像单列场景（{@link #applyStrategy}）那样退化为 eq，避免组内列语义分裂。
      */
     private <T> void applyAnyColumns(QueryWrapper<T> queryWrapper, String[] columns,
                                      String propertyName, Object value, DbType dbType) {
@@ -304,15 +306,33 @@ public final class QueryResolver {
         if (!isCollection && !StringKit.isNotBlank(value.toString())) {
             return;
         }
+
+        if (isCollection) {
+            queryWrapper.and(w -> {
+                for (int i = 0; i < columns.length; i++) {
+                    if (i > 0) {
+                        w.or();
+                    }
+                    w.in(columns[i], (Collection<?>) value);
+                }
+            });
+            return;
+        }
+
+        // 标量：按属性名一次性解析策略，绕过 applyStrategy 的单列驼峰消歧守卫，
+        // 组内所有列统一应用同一策略（未命中策略则统一 eq）。
+        DatabaseDialect dialect = resolveDialect(dbType);
+        QueryContext ctx = new QueryContext(dbType, dialect, settings);
+        ConditionStrategy strategy = registry.firstMatch(propertyName, value);
         queryWrapper.and(w -> {
             for (int i = 0; i < columns.length; i++) {
                 if (i > 0) {
                     w.or();
                 }
-                if (isCollection) {
-                    w.in(columns[i], (Collection<?>) value);
+                if (strategy != null) {
+                    strategy.apply(w, columns[i], value, ctx);
                 } else {
-                    applyStrategy(w, columns[i], propertyName, value, dbType);
+                    w.eq(columns[i], value);
                 }
             }
         });
@@ -331,14 +351,8 @@ public final class QueryResolver {
 
     private <T> void applyStrategy(QueryWrapper<T> queryWrapper, String column,
                                    String propertyName, Object value, DbType dbType) {
-        // 获取方言（缺失回退 MySQL 并告警）
-        DatabaseDialect dialect = dialects.get(dbType);
-        if (dialect == null) {
-            log.warn("不支持的数据库类型: {}, 回退使用 MySQL 方言", dbType);
-            dialect = dialects.get(DbType.MYSQL);
-        }
-
-        // 构造本次请求的 QueryContext
+        // 构造本次请求的 QueryContext（方言缺失回退 MySQL 并告警）
+        DatabaseDialect dialect = resolveDialect(dbType);
         QueryContext ctx = new QueryContext(dbType, dialect, settings);
 
         // 策略匹配：firstMatch 命中且属性名与列名驼峰不同（说明有命名约定后缀）→ 应用策略
@@ -349,6 +363,20 @@ public final class QueryResolver {
             // 默认：精确等于
             queryWrapper.eq(column, value);
         }
+    }
+
+    /**
+     * 解析数据库方言，未注册对应 {@link DbType} 时回退 MySQL 并告警。
+     * <p>被 {@link #applyStrategy} 单列场景与 {@link #applyAnyColumns} 组内统一场景共用，
+     * 避免两处重复方言解析逻辑。
+     */
+    private DatabaseDialect resolveDialect(DbType dbType) {
+        DatabaseDialect dialect = dialects.get(dbType);
+        if (dialect == null) {
+            log.warn("不支持的数据库类型: {}, 回退使用 MySQL 方言", dbType);
+            dialect = dialects.get(DbType.MYSQL);
+        }
+        return dialect;
     }
 
     // -------------------------------------------------------------------------
