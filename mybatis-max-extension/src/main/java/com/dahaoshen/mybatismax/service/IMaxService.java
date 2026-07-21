@@ -26,6 +26,33 @@ import java.util.stream.Collectors;
  * long count = userService.count(query);
  * }</pre>
  *
+ * <p><b>一值多列 OR（@AnyColumns）用法：</b>一个字段的值命中注解声明的任一列即匹配，
+ * 组内 OR、组外与其他条件 AND：
+ * <pre>{@code
+ * public class UserQuery {
+ *     // → (name LIKE '%?%' OR phone LIKE '%?%' OR email LIKE '%?%')
+ *     @AnyColumns({"name", "phone", "email"})
+ *     private String keywordAnyLike;
+ *
+ *     @TableField("status")
+ *     private Integer status;   // 普通字段照旧，与 Any 组之间 AND 连接
+ * }
+ * List<User> users = userService.list(query);
+ * }</pre>
+ *
+ * <p><b>能力边界与逃生舱：</b>Query 对象只表达「顶层 AND + @AnyColumns 括号内列维 OR」。
+ * 超出边界的场景——不同字段不同值的 OR（如 {@code age >= 18 OR gender = 'F'}）、
+ * 条件组之间 OR、任意嵌套——请使用 {@link #getWrapper(Object)} 逃生舱，
+ * 在声明式解析结果上追加 MyBatis-Plus 原生条件（Service 实现内调用）：
+ * <pre>{@code
+ * // 其余条件仍走 Query 声明式，仅 OR 部分手写
+ * List<User> users = list(getWrapper(query)
+ *         .and(w -> w.ge("age", 18).or().eq("gender", "F")));
+ * }</pre>
+ * <b>安全须知</b>：追加的 OR 必须包在 {@code .and(w -> ...)} 嵌套括号内，
+ * 顶层裸 {@code .or()} 会击穿其他过滤条件（典型事故：击穿租户隔离）。
+ * OR 结构超过一层嵌套或含子查询时，不要硬凑声明式，直接手写 Wrapper 或 XML SQL。
+ *
  * <p><b>幂等写入用法：</b>
  * <pre>{@code
  * IdempotencyRule<User> rule = IdempotencyRule.of(User::getUsername, "alice")
@@ -191,11 +218,17 @@ public interface IMaxService<T> extends IService<T> {
     }
 
     /**
-     * 根据 Query 对象构建 QueryWrapper（不执行查询，供复杂场景使用）。
+     * 根据 Query 对象构建 QueryWrapper（不执行查询）——声明式与手写的衔接点。
+     * <p>当查询超出 Query 对象的表达边界（不同字段不同值的 OR、条件组之间 OR、嵌套）时，
+     * 以本方法的返回值为基础追加 MyBatis-Plus 原生条件：
+     * <pre>{@code
+     * list(getWrapper(query).and(w -> w.ge("age", 18).or().eq("gender", "F")));
+     * }</pre>
+     * 追加的 OR 务必包在 {@code .and(w -> ...)} 嵌套括号内，防止击穿其他条件。
      *
      * @param query 查询对象
      * @param <Q>   查询对象类型
-     * @return 构建好的 QueryWrapper
+     * @return 构建好的 QueryWrapper，query 为 null 时返回 null
      */
     default <Q> QueryWrapper<T> getWrapper(Q query) {
         return queryResolver().resolve(query);
