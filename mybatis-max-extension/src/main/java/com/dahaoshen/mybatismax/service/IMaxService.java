@@ -26,15 +26,6 @@ import java.util.stream.Collectors;
  * long count = userService.count(query);
  * }</pre>
  *
- * <p><b>OR 嵌套查询用法：</b>
- * <pre>{@code
- * UserQuery q1 = new UserQuery();
- * q1.setNameLike("alice");
- * UserQuery q2 = new UserQuery();
- * q2.setNameLike("bob");
- * List<User> users = userService.list(q1, q2);
- * }</pre>
- *
  * <p><b>幂等写入用法：</b>
  * <pre>{@code
  * IdempotencyRule<User> rule = IdempotencyRule.of(User::getUsername, "alice")
@@ -46,7 +37,6 @@ import java.util.stream.Collectors;
  * @author zhaowenhao
  * @since 2026-06-12
  */
-@SuppressWarnings("unchecked")
 public interface IMaxService<T> extends IService<T> {
 
     /**
@@ -61,110 +51,102 @@ public interface IMaxService<T> extends IService<T> {
     // ==================== Query 对象全家桶（default 方法） ====================
 
     /**
-     * 根据 Query 对象查询单条记录，支持 OR 嵌套查询。
+     * 根据 Query 对象查询单条记录。
      *
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
+     * @param query 查询对象
+     * @param <Q>   查询对象类型
      * @return 单条实体，不存在返回 null；多条时抛异常
      */
-    default <Q> T get(Q query, Q... orQueryArray) {
-        return getOne(getWrapper(query, orQueryArray), false);
+    default <Q> T get(Q query) {
+        return getOne(getWrapper(query), false);
     }
 
     /**
-     * 根据 Query 对象查询列表，支持 OR 嵌套查询。
+     * 根据 Query 对象查询列表。
      *
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
+     * @param query 查询对象
+     * @param <Q>   查询对象类型
      * @return 实体列表
      */
-    default <Q> List<T> list(Q query, Q... orQueryArray) {
-        return list(getWrapper(query, orQueryArray));
+    default <Q> List<T> list(Q query) {
+        return list(getWrapper(query));
     }
 
     /**
-     * 根据 Query 对象统计数量，支持 OR 嵌套查询。
+     * 根据 Query 对象统计数量。
      *
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
+     * @param query 查询对象
+     * @param <Q>   查询对象类型
      * @return 记录数
      */
-    default <Q> long count(Q query, Q... orQueryArray) {
-        return count(getWrapper(query, orQueryArray));
+    default <Q> long count(Q query) {
+        return count(getWrapper(query));
     }
 
     /**
-     * 根据 Query 对象分页查询，支持 OR 嵌套查询。
+     * 根据 Query 对象分页查询。
      *
-     * @param page         分页参数
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
-     * @param <E>          分页对象类型
+     * @param page  分页参数
+     * @param query 查询对象
+     * @param <Q>   查询对象类型
+     * @param <E>   分页对象类型
      * @return 分页结果
      */
-    default <Q, E extends IPage<T>> E page(E page, Q query, Q... orQueryArray) {
-        return page(page, getWrapper(query, orQueryArray));
+    default <Q, E extends IPage<T>> E page(E page, Q query) {
+        return page(page, getWrapper(query));
     }
 
     /**
-     * 根据 Query 对象更新记录，支持 OR 嵌套查询。
+     * 根据 Query 对象更新记录。
      *
-     * @param entity       待更新的实体（含更新字段）
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
+     * @param entity 待更新的实体（含更新字段）
+     * @param query  查询对象
+     * @param <Q>    查询对象类型
      * @return 是否更新成功
      */
-    default <Q> boolean update(T entity, Q query, Q... orQueryArray) {
-        return update(entity, getWrapper(query, orQueryArray));
+    default <Q> boolean update(T entity, Q query) {
+        return update(entity, getWrapper(query));
     }
 
     /**
-     * 根据 Query 对象删除记录，支持 OR 嵌套查询。
+     * 根据 Query 对象删除记录。
      *
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
+     * @param query 查询对象
+     * @param <Q>   查询对象类型
      * @return 是否删除成功
      */
-    default <Q> boolean remove(Q query, Q... orQueryArray) {
-        return remove(getWrapper(query, orQueryArray));
+    default <Q> boolean remove(Q query) {
+        return remove(getWrapper(query));
     }
 
     /**
-     * 根据 Query 对象查询并以指定键函数转为 Map，支持 OR 嵌套查询。
+     * 根据 Query 对象查询并以指定键函数转为 Map。
      * <p>分组后若有多条记录对应同一键，保留最后一条。
      *
-     * @param keyMapper    键提取函数
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
-     * @param <K>          Map 键类型
+     * @param keyMapper 键提取函数
+     * @param query     查询对象
+     * @param <Q>       查询对象类型
+     * @param <K>       Map 键类型
      * @return 以 keyMapper 为键的 Map
      */
-    default <Q, K> Map<K, T> toMap(Function<T, K> keyMapper, Q query, Q... orQueryArray) {
-        return Optional.ofNullable(list(getWrapper(query, orQueryArray)))
+    default <Q, K> Map<K, T> toMap(Function<T, K> keyMapper, Q query) {
+        return Optional.ofNullable(list(getWrapper(query)))
                 .orElse(Collections.emptyList())
                 .stream()
                 .collect(Collectors.toMap(keyMapper, Function.identity(), (a, b) -> b));
     }
 
     /**
-     * 根据 Query 对象查询并按指定键函数分组为 Map，支持 OR 嵌套查询。
+     * 根据 Query 对象查询并按指定键函数分组为 Map。
      *
-     * @param keyMapper    分组键提取函数
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
-     * @param <K>          分组键类型
+     * @param keyMapper 分组键提取函数
+     * @param query     查询对象
+     * @param <Q>       查询对象类型
+     * @param <K>       分组键类型
      * @return 以 keyMapper 为键的分组 Map
      */
-    default <Q, K> Map<K, List<T>> toGroup(Function<T, K> keyMapper, Q query, Q... orQueryArray) {
-        return Optional.ofNullable(list(getWrapper(query, orQueryArray)))
+    default <Q, K> Map<K, List<T>> toGroup(Function<T, K> keyMapper, Q query) {
+        return Optional.ofNullable(list(getWrapper(query)))
                 .orElse(Collections.emptyList())
                 .stream()
                 .collect(Collectors.groupingBy(keyMapper));
@@ -173,7 +155,7 @@ public interface IMaxService<T> extends IService<T> {
     /**
      * 将已查出的列表以指定键函数转为 Map。
      * <p>作用于调用方已经拿到的结果（如 {@code list()} / {@code listByIds(ids)} 的返回值），
-     * 与 {@link #toMap(Function, Object, Object[])} 这一 query 版互补：query 版负责「查 + 转」，
+     * 与 {@link #toMap(Function, Object)} 这一 query 版互补：query 版负责「查 + 转」，
      * 本方法只负责「转」，避免重复查询。
      * <p>同一键对应多条记录时保留最后一条；{@code list} 为 null 时返回空 Map。
      *
@@ -192,7 +174,7 @@ public interface IMaxService<T> extends IService<T> {
     /**
      * 将已查出的列表按指定键函数分组为 Map。
      * <p>作用于调用方已经拿到的结果（如 {@code list()} / {@code listByIds(ids)} 的返回值），
-     * 与 {@link #toGroup(Function, Object, Object[])} 这一 query 版互补：query 版负责「查 + 分组」，
+     * 与 {@link #toGroup(Function, Object)} 这一 query 版互补：query 版负责「查 + 分组」，
      * 本方法只负责「分组」，避免重复查询。
      * <p>{@code list} 为 null 时返回空 Map。
      *
@@ -209,15 +191,14 @@ public interface IMaxService<T> extends IService<T> {
     }
 
     /**
-     * 根据 Query 对象构建 QueryWrapper（不执行查询，供复杂场景使用），支持 OR 嵌套查询。
+     * 根据 Query 对象构建 QueryWrapper（不执行查询，供复杂场景使用）。
      *
-     * @param query        AND 条件查询对象
-     * @param orQueryArray 可选的 OR 条件查询对象数组
-     * @param <Q>          查询对象类型
+     * @param query 查询对象
+     * @param <Q>   查询对象类型
      * @return 构建好的 QueryWrapper
      */
-    default <Q> QueryWrapper<T> getWrapper(Q query, Q... orQueryArray) {
-        return queryResolver().resolve(query, orQueryArray);
+    default <Q> QueryWrapper<T> getWrapper(Q query) {
+        return queryResolver().resolve(query);
     }
 
     // ==================== 幂等写入抽象方法 ====================

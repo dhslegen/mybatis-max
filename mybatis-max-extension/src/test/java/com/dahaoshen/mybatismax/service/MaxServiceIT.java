@@ -248,38 +248,6 @@ class MaxServiceIT {
                 .containsExactlyInAnyOrder("QueryTest_Alice", "QueryTest_Bob");
     }
 
-    // ==================== 测试断言 (a2)：OR 嵌套查询 API 可正常调用 ====================
-
-    @Test
-    void queryObject_orNested_apiCanBeCalled() {
-        // 先清理
-        try (SqlSession session = sqlSessionFactory.openSession(true)) {
-            session.getMapper(UserMapper.class).delete(
-                    new QueryWrapper<User>().like("name", "OrTest_")
-            );
-        }
-
-        // 插入测试数据
-        userService.save(User.builder().name("OrTest_Cat").age(10).build());
-        userService.save(User.builder().name("OrTest_Dog").age(20).build());
-        userService.save(User.builder().name("OrTest_Bird").age(30).build());
-
-        // OR 嵌套查询语义：q1 是主 AND 条件，q2 是附加的 AND(OR字段) 嵌套条件。
-        // 本测试验证 API 可正常调用（无 StackOverflowError / ClassCastException），
-        // 及 list(q, orQuery...) 方法签名可编译通过。
-        // 主条件 nameLike="OrTest_" 可精确匹配到 3 条记录，
-        // 附加条件 nameLike="Cat" 在 AND 嵌套中进一步过滤到 1 条。
-        UserQuery q1 = UserQuery.builder().nameLike("OrTest_").build();
-        UserQuery q2 = UserQuery.builder().nameLike("Cat").build();
-
-        // q1 AND (q2内部字段OR连接) => name LIKE '%OrTest_%' AND (name LIKE '%Cat%')
-        List<User> result = userService.list(q1, q2);
-
-        // OrTest_Cat 同时满足两个条件
-        assertThat(result).hasSize(1);
-        assertThat(result).extracting(User::getName).containsExactly("OrTest_Cat");
-    }
-
     // ==================== 测试断言 (b)：saveIdempotency 幂等检查 ====================
 
     @Test
@@ -389,7 +357,7 @@ class MaxServiceIT {
 
     /**
      * 首参静态类型固定为 {@code List<User>}，与生成代码 {@code toMap(list(), Po::getId)} 同形，
-     * 既验证转换语义，也验证与 query 版 {@code toMap(keyMapper, query, orQuery...)} 之间不产生重载歧义。
+     * 既验证转换语义，也验证与 query 版 {@code toMap(keyMapper, query)} 之间不产生重载歧义。
      */
     @Test
     void toMap_已查出的列表按键转Map_同键保留最后一条() {

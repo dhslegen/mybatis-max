@@ -199,47 +199,35 @@ public final class QueryResolver {
     // -------------------------------------------------------------------------
 
     /**
-     * 根据 AND 查询对象和可选的 OR 查询数组解析 QueryWrapper，使用实例持有的数据库类型。
+     * 把 Query 对象解析为 QueryWrapper，使用实例持有的数据库类型。
      *
-     * @param andQuery     AND 条件查询对象，为 null 时返回 null
-     * @param orQueryArray 可选的 OR 查询对象数组
-     * @param <Q>          查询对象类型
-     * @param <T>          实体类型
-     * @return 解析得到的 QueryWrapper，andQuery 为 null 时返回 null
+     * @param query 查询对象，为 null 时返回 null
+     * @param <Q>   查询对象类型
+     * @param <T>   实体类型
+     * @return 解析得到的 QueryWrapper，query 为 null 时返回 null
      */
-    @SafeVarargs
-    public final <Q, T> QueryWrapper<T> resolve(Q andQuery, Q... orQueryArray) {
-        return resolve(this.dbType, andQuery, orQueryArray);
+    public <Q, T> QueryWrapper<T> resolve(Q query) {
+        return resolve(this.dbType, query);
     }
 
     /**
-     * 根据 AND 查询对象和可选的 OR 查询数组解析 QueryWrapper，可以临时覆盖数据库类型。
+     * 把 Query 对象解析为 QueryWrapper，可以临时覆盖数据库类型。
      *
-     * @param override     临时覆盖的数据库类型，为 null 则使用实例持有的类型
-     * @param andQuery     AND 条件查询对象，为 null 时返回 null
-     * @param orQueryArray 可选的 OR 查询对象数组
-     * @param <Q>          查询对象类型
-     * @param <T>          实体类型
-     * @return 解析得到的 QueryWrapper，andQuery 为 null 时返回 null
+     * @param override 临时覆盖的数据库类型，为 null 则使用实例持有的类型
+     * @param query    查询对象，为 null 时返回 null
+     * @param <Q>      查询对象类型
+     * @param <T>      实体类型
+     * @return 解析得到的 QueryWrapper，query 为 null 时返回 null
      */
-    @SafeVarargs
-    public final <Q, T> QueryWrapper<T> resolve(DbType override, Q andQuery, Q... orQueryArray) {
-        if (andQuery == null) {
+    public <Q, T> QueryWrapper<T> resolve(DbType override, Q query) {
+        if (query == null) {
             return null;
         }
 
         final DbType resolvedDbType = (override != null) ? override : this.dbType;
         QueryWrapper<T> queryWrapper = new QueryWrapper<>();
 
-        applyQuery(queryWrapper, andQuery, false, resolvedDbType);
-
-        if (orQueryArray != null) {
-            for (final Q orQuery : orQueryArray) {
-                if (orQuery != null) {
-                    queryWrapper.and(qw -> applyQuery(qw, orQuery, true, resolvedDbType));
-                }
-            }
-        }
+        applyQuery(queryWrapper, query, resolvedDbType);
 
         return queryWrapper;
     }
@@ -248,7 +236,7 @@ public final class QueryResolver {
     // 核心 applyQuery 逻辑
     // -------------------------------------------------------------------------
 
-    private <Q, T> void applyQuery(QueryWrapper<T> queryWrapper, Q query, boolean isOr, DbType dbType) {
+    private <Q, T> void applyQuery(QueryWrapper<T> queryWrapper, Q query, DbType dbType) {
         Class<?> clazz = query.getClass();
         QueryColumnMetadata cached = QueryColumnMetadata.of(clazz, settings.isCamelToUnderscore());
         PropertyDescriptor[] pds = cached.getPropertyDescriptors();
@@ -272,10 +260,6 @@ public final class QueryResolver {
                 int priority = getPriority(clazz, pd);
                 orderSpecs.add(new OrderSpec(column, direction, priority));
             } else {
-                // OR 连接
-                if (isOr) {
-                    queryWrapper.or();
-                }
                 if (propertyValue instanceof Collection) {
                     // Collection → IN / NOT IN（仅有 @TableField 的集合字段进入此分支，推导列中集合已被跳过）
                     applyCollection(queryWrapper, column, propertyName, (Collection<?>) propertyValue);

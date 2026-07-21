@@ -16,6 +16,7 @@ import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -340,8 +341,9 @@ class MybatisMaxAutoConfigurationTest {
             extends com.dahaoshen.mybatismax.service.impl.MaxServiceImpl<TestUserMapper, TestUser> {
 
         /** 显式调用 queryResolver().build 验证注入是否落到 target（注入丢失时抛 IllegalStateException）。 */
-        public void list(Object query) {
+        public List<TestUser> list(Object query) {
             queryResolver().resolve(query);
+            return null;
         }
     }
 
