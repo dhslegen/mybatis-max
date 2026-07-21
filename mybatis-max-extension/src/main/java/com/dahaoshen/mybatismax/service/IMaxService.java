@@ -171,6 +171,44 @@ public interface IMaxService<T> extends IService<T> {
     }
 
     /**
+     * 将已查出的列表以指定键函数转为 Map。
+     * <p>作用于调用方已经拿到的结果（如 {@code list()} / {@code listByIds(ids)} 的返回值），
+     * 与 {@link #toMap(Function, Object, Object[])} 这一 query 版互补：query 版负责「查 + 转」，
+     * 本方法只负责「转」，避免重复查询。
+     * <p>同一键对应多条记录时保留最后一条；{@code list} 为 null 时返回空 Map。
+     *
+     * @param list      已查出的实体列表，允许为 null
+     * @param keyMapper 键提取函数
+     * @param <K>       Map 键类型
+     * @return 以 keyMapper 为键的 Map
+     */
+    default <K> Map<K, T> toMap(List<T> list, Function<T, K> keyMapper) {
+        return Optional.ofNullable(list)
+                .orElse(Collections.emptyList())
+                .stream()
+                .collect(Collectors.toMap(keyMapper, Function.identity(), (a, b) -> b));
+    }
+
+    /**
+     * 将已查出的列表按指定键函数分组为 Map。
+     * <p>作用于调用方已经拿到的结果（如 {@code list()} / {@code listByIds(ids)} 的返回值），
+     * 与 {@link #toGroup(Function, Object, Object[])} 这一 query 版互补：query 版负责「查 + 分组」，
+     * 本方法只负责「分组」，避免重复查询。
+     * <p>{@code list} 为 null 时返回空 Map。
+     *
+     * @param list      已查出的实体列表，允许为 null
+     * @param keyMapper 分组键提取函数
+     * @param <K>       分组键类型
+     * @return 以 keyMapper 为键的分组 Map
+     */
+    default <K> Map<K, List<T>> toGroup(List<T> list, Function<T, K> keyMapper) {
+        return Optional.ofNullable(list)
+                .orElse(Collections.emptyList())
+                .stream()
+                .collect(Collectors.groupingBy(keyMapper));
+    }
+
+    /**
      * 根据 Query 对象构建 QueryWrapper（不执行查询，供复杂场景使用），支持 OR 嵌套查询。
      *
      * @param query        AND 条件查询对象

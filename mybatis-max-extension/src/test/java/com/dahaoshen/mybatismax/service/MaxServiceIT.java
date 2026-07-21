@@ -32,7 +32,9 @@ import org.junit.jupiter.api.Test;
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -381,5 +383,54 @@ class MaxServiceIT {
         assertThatThrownBy(() -> userServiceNoLock.saveIdempotency(user, rule))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("max-lock");
+    }
+
+    // ==================== 测试断言 (d)：toMap / toGroup 的 List 版重载 ====================
+
+    /**
+     * 首参静态类型固定为 {@code List<User>}，与生成代码 {@code toMap(list(), Po::getId)} 同形，
+     * 既验证转换语义，也验证与 query 版 {@code toMap(keyMapper, query, orQuery...)} 之间不产生重载歧义。
+     */
+    @Test
+    void toMap_已查出的列表按键转Map_同键保留最后一条() {
+        List<User> list = Arrays.asList(
+                User.builder().id(1L).name("MapA").age(20).build(),
+                User.builder().id(2L).name("MapB").age(21).build(),
+                User.builder().id(2L).name("MapB2").age(22).build());
+
+        Map<Long, User> map = userService.toMap(list, User::getId);
+
+        assertThat(map).hasSize(2);
+        assertThat(map.get(1L).getName()).isEqualTo("MapA");
+        // 同键冲突保留最后一条，与 query 版 (a, b) -> b 语义一致
+        assertThat(map.get(2L).getName()).isEqualTo("MapB2");
+    }
+
+    @Test
+    void toMap_列表为null_返回空Map() {
+        List<User> none = null;
+
+        assertThat(userService.toMap(none, User::getId)).isEmpty();
+    }
+
+    @Test
+    void toGroup_已查出的列表按键分组() {
+        List<User> list = Arrays.asList(
+                User.builder().id(1L).name("GroupA").age(30).build(),
+                User.builder().id(2L).name("GroupB").age(30).build(),
+                User.builder().id(3L).name("GroupC").age(31).build());
+
+        Map<Integer, List<User>> group = userService.toGroup(list, User::getAge);
+
+        assertThat(group).hasSize(2);
+        assertThat(group.get(30)).hasSize(2);
+        assertThat(group.get(31)).hasSize(1);
+    }
+
+    @Test
+    void toGroup_列表为null_返回空Map() {
+        List<User> none = null;
+
+        assertThat(userService.toGroup(none, User::getAge)).isEmpty();
     }
 }

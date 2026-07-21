@@ -44,11 +44,17 @@ MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
 <dependency>
     <groupId>com.dahaoshen</groupId>
     <artifactId>mybatis-max-spring-boot3-starter</artifactId>
-    <version>2.0.0</version>
+    <version>2.0.1</version>
 </dependency>
 ```
 
 Spring Boot 2.x 将 starter 换为 `mybatis-max-boot-starter`。
+
+> ✅ **2.0.1 新增（纯新增，向后兼容，无迁移成本）**：`IMaxService` 补上
+> `toMap(list, keyMapper)` / `toGroup(list, keyMapper)` 两个 List 版重载，
+> 用于把**已查出的列表**（如 `list()` / `listByIds(ids)` 的返回值）就地转 Map / 分组，
+> 与原有 query 版 `toMap(keyMapper, query)` / `toGroup(keyMapper, query)` 互补——
+> 后者负责「查 + 转」，前者只负责「转」，避免为了转 Map 而重复查库。
 
 > ⚠️ **2.0.0 不兼容变更（从 1.x 升级必读）**：核心类 `QueryWrapperBuilder` 更名为 `QueryResolver`，
 > 业务方法 `build(query)` 更名为 `resolve(query)`，`IMaxService.queryBuilder()` 更名为 `queryResolver()`，
@@ -127,6 +133,20 @@ public class UserServiceImpl extends MaxServiceImpl<UserMapper, User>
     public List<User> listActiveUsers(UserQuery query) {
         return list(query);
     }
+
+    /** query 版：查库 + 转 Map（一步到位） */
+    public Map<Long, User> getIdMapByQuery(UserQuery query) {
+        return toMap(User::getId, query);
+    }
+
+    /** List 版（2.0.1 新增）：对已查出的列表就地转 Map / 分组，不再重复查库 */
+    public Map<Long, User> getIdMap() {
+        return toMap(list(), User::getId);
+    }
+
+    public Map<Long, List<User>> getDeptGroup(List<Long> ids) {
+        return toGroup(listByIds(ids), User::getDeptId);
+    }
 }
 ```
 
@@ -201,7 +221,7 @@ mvn verify
 
 `mybatis-max-extension` 和 starter 中的集成测试使用内嵌 H2 数据库，无需额外环境。
 
-> **注意**：mybatis-max 依赖 `com.dahaoshen:max-lock-core`（SNAPSHOT）。本地开发时需先在 [max-lock](https://github.com/dhslegen/max-lock) 仓库执行 `mvn install` 以将其安装到本地 Maven 仓库。
+> **注意**：mybatis-max 依赖 [max-lock](https://github.com/dhslegen/max-lock) 的 `com.dahaoshen:max-lock-core`（当前 1.1.0，已发布至 Maven Central，正常构建会自动拉取）。若在本地同时修改 max-lock，需先在 max-lock 仓库执行 `mvn install`。
 
 ## License
 
