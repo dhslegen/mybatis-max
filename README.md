@@ -25,6 +25,7 @@ MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
 | 以 `Suffix` 结尾 | `LIKE '%?'` | `codeSuffix` → `code LIKE '%XYZ'` |
 | 以 `Not` 开头或结尾 | `!=` 或 `NOT IN` | `statusNot` → `status != value` |
 | `@Priority` 注解 | 控制排序字段优先级 | 数字越小优先级越高 |
+| `@AnyColumns({"a","b"})` 注解 | `(cond(a) OR cond(b))` | `@AnyColumns({"name","phone"}) String keywordAnyLike` → `(name LIKE ? OR phone LIKE ?)` |
 
 **方言扩展（需对应数据库）：**
 
@@ -44,11 +45,17 @@ MyBatis Plus 增强工具包 | [dahaoshen.com](https://dahaoshen.com)
 <dependency>
     <groupId>com.dahaoshen</groupId>
     <artifactId>mybatis-max-spring-boot3-starter</artifactId>
-    <version>2.0.1</version>
+    <version>3.0.0</version>
 </dependency>
 ```
 
 Spring Boot 2.x 将 starter 换为 `mybatis-max-boot-starter`。
+
+> ⚠️ **3.0.0 不兼容变更（从 2.x 升级必读）**：删除了 `list(query, orQuery...)` 等方法的
+> `orQueryArray` 可变参数（`QueryResolver.resolve` 同步删除）。原语义「每个 orQuery 内部 OR、
+> orQuery 之间 AND」严重反直觉，靠参数位置编码逻辑运算符，连本库旧文档示例都写错过。
+> 迁移：一值多列搜索改用 `@AnyColumns` 注解（见下）；字段维/组间 OR 用 `getWrapper(query)`
+> 追加 MyBatis-Plus 原生条件（注意用 `.and(w -> ...)` 包括号，防止击穿其他条件）。
 
 > ✅ **2.0.1 新增（纯新增，向后兼容，无迁移成本）**：`IMaxService` 补上
 > `toMap(list, keyMapper)` / `toGroup(list, keyMapper)` 两个 List 版重载，
@@ -197,6 +204,38 @@ max:
 | mybatis-max-boot-starter | Spring Boot 2.x 自动装配 |
 | mybatis-max-spring-boot3-starter | Spring Boot 3.x 自动装配 |
 | mybatis-max-bom | 依赖版本清单 |
+
+## 一值多列 OR 与逃生舱
+
+**@AnyColumns（一值多列 OR）**：一个字段的值命中任一列即匹配——搜索框场景的正确建模
+（值只有一个，是列在 OR）。策略仍由命名约定后缀决定，组内 OR、组外 AND：
+
+```java
+public class UserQuery {
+    /** → status = ? AND (name LIKE '%?%' OR phone LIKE '%?%' OR email LIKE '%?%') */
+    @AnyColumns({"name", "phone", "email"})
+    private String keywordAnyLike;
+
+    @TableField("status")
+    private Integer status;
+}
+```
+
+语义规则：值为 null/blank 时整组不生成；集合值每列 `IN`；单列声明退化为普通条件。
+非法组合启动即报错：与 `@TableField` 同字段、`Direction` 排序字段、否定策略字段
+（「任一列不满足」几乎恒真，需要「所有列都不满足」请用多个普通 Not 字段）、空列数组。
+
+**逃生舱**：Query 对象只表达「顶层 AND + @AnyColumns 括号内 OR」。更复杂的 OR
+（不同字段不同值、条件组之间 OR、嵌套）用 `getWrapper(query)` 追加原生条件：
+
+```java
+// age >= 18 或 gender = 'F'，其余条件仍走 Query 声明式
+List<User> users = list(getWrapper(query)
+        .and(w -> w.ge("age", 18).or().eq("gender", "F")));
+```
+
+⚠️ 追加的 OR 必须包在 `.and(w -> ...)` 嵌套括号内；顶层裸 `.or()` 会击穿其他过滤条件
+（典型事故：击穿租户隔离）。OR 超过一层嵌套或含子查询时直接手写 Wrapper 或 XML SQL。
 
 ## 命名约定注意事项
 
